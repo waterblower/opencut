@@ -1,6 +1,8 @@
+#[cfg(target_os = "macos")]
+use crate::offscreen_macos::VideoToolboxFrames;
 use anyhow::{Context as _, Result, bail};
 use ffmpeg_next as ffmpeg;
-use image::RgbaImage;
+use gpui::Window;
 use std::path::Path;
 use timeline::TimelineSettings;
 
@@ -15,11 +17,12 @@ pub(crate) struct ExportEncoder {
     video: ffmpeg::encoder::Video,
     audio: ffmpeg::encoder::Audio,
     #[cfg(target_os = "macos")]
-    frames: VideoToolboxFrames, // VideoToolbox 直接接收 BGRA，在硬件里转 YUV。
+    pub(super) frames: VideoToolboxFrames,
     #[cfg(not(target_os = "macos"))]
     scaler: ffmpeg::software::scaling::Context,
 }
 
+// Public APIs only
 impl ExportEncoder {
     pub(crate) fn open(path: &Path, settings: TimelineSettings, bitrate: u64) -> Result<Self> {
         let mut output = ffmpeg::format::output(path).context("Opening export container")?;
@@ -35,15 +38,7 @@ impl ExportEncoder {
         video.set_width(settings.width);
         video.set_height(settings.height);
         #[cfg(target_os = "macos")]
-        let frames = VideoToolboxFrames::new(settings.width, settings.height)?;
-        #[cfg(target_os = "macos")]
-        {
-            video.set_format(ffmpeg::format::Pixel::VIDEOTOOLBOX);
-            // SAFETY: the codec context takes its own reference to the frames context.
-            unsafe {
-                (*video.as_mut_ptr()).hw_frames_ctx = ffmpeg::ffi::av_buffer_ref(frames.context);
-            }
-        }
+        let frames = VideoToolboxFrames::new(&mut video)?;
         #[cfg(not(target_os = "macos"))]
         video.set_format(ffmpeg::format::Pixel::YUV420P);
         let fps = settings.frame_rate;
@@ -154,63 +149,56 @@ impl ExportEncoder {
         Ok(encoder)
     }
 
-    pub(crate) fn video(&mut self, image: &RgbaImage, index: i64) -> Result<()> {
-        if image.dimensions() != (self.video.width(), self.video.height()) {
-            bail!(
-                "Export renderer returned {}x{} pixels; expected {}x{}",
-                image.width(),
-                image.height(),
-                self.video.width(),
-                self.video.height(),
-            );
-        }
-        let row = image.width() as usize * 4;
-        // VideoToolbox 只接受 BGRA，拷贝时把 R/B 换回去。
-        #[cfg(target_os = "macos")]
-        let pixels = {
-            let mut bgra = ffmpeg::frame::Video::new(
-                ffmpeg::format::Pixel::BGRA,
-                image.width(),
-                image.height(),
-            );
-            let stride = bgra.stride(0);
-            for y in 0..image.height() as usize {
-                let source = &image.as_raw()[y * row..(y + 1) * row];
-                let target = &mut bgra.data_mut(0)[y * stride..y * stride + row];
-                for (to, from) in target.chunks_exact_mut(4).zip(source.chunks_exact(4)) {
-                    to.copy_from_slice(&[from[2], from[1], from[0], from[3]]);
-                }
-            }
-            bgra
-        };
-        #[cfg(not(target_os = "macos"))]
-        let pixels = {
-            let mut rgba = ffmpeg::frame::Video::new(
-                ffmpeg::format::Pixel::RGBA,
-                image.width(),
-                image.height(),
-            );
-            let stride = rgba.stride(0);
-            for y in 0..image.height() as usize {
-                rgba.data_mut(0)[y * stride..y * stride + row]
-                    .copy_from_slice(&image.as_raw()[y * row..(y + 1) * row]);
-            }
-            rgba
-        };
+    pub(super) fn render_frame(
+        &mut self,
+        window: &Window,
+        index: i64,
+    ) -> Result<ffmpeg::frame::Video> {
         let mut frame = ffmpeg::frame::Video::empty();
-        #[cfg(target_os = "macos")]
-        self.frames.upload(&pixels, &mut frame)?;
-        #[cfg(not(target_os = "macos"))]
-        self.scaler
-            .run(&pixels, &mut frame)
-            .context("Converting export pixels")?;
+        // SAFETY: ffmpeg-next may wrap a null result from av_frame_alloc.
+        if unsafe { frame.as_ptr().is_null() } {
+            bail!("Could not allocate an export video frame");
+        }
         frame.set_pts(Some(index));
         frame.set_color_space(ffmpeg::color::Space::BT709);
         frame.set_color_range(ffmpeg::color::Range::MPEG);
         frame.set_color_primaries(ffmpeg::color::Primaries::BT709);
         frame.set_color_transfer_characteristic(ffmpeg::color::TransferCharacteristic::BT709);
+        #[cfg(target_os = "macos")]
+        self.frames.render(window, &mut frame)?;
+        #[cfg(not(target_os = "macos"))]
+        {
+            let image = window.render_to_image()?;
+            if image.dimensions() != (self.video.width(), self.video.height()) {
+                bail!(
+                    "Export renderer returned {}x{} pixels; expected {}x{}",
+                    image.width(),
+                    image.height(),
+                    self.video.width(),
+                    self.video.height(),
+                );
+            }
+            let mut rgba = ffmpeg::frame::Video::new(
+                ffmpeg::format::Pixel::RGBA,
+                image.width(),
+                image.height(),
+            );
+            let row = image.width() as usize * 4;
+            let stride = rgba.stride(0);
+            for y in 0..image.height() as usize {
+                rgba.data_mut(0)[y * stride..y * stride + row]
+                    .copy_from_slice(&image.as_raw()[y * row..(y + 1) * row]);
+            }
+            self.scaler
+                .run(&rgba, &mut frame)
+                .context("Converting export pixels")?;
+        }
+        Ok(frame)
+    }
+
+    pub(super) fn video(&mut self, frame: &ffmpeg::frame::Video) -> Result<()> {
         self.video
-            .send_frame(&frame)
+            .send_frame(frame)
             .context("Encoding export video")?;
         self.drain_video(false)
     }
@@ -253,7 +241,10 @@ impl ExportEncoder {
     pub(crate) fn audio_frame_size(&self) -> u32 {
         self.audio.frame_size()
     }
+}
 
+// Private APIs only
+impl ExportEncoder {
     fn drain_video(&mut self, finishing: bool) -> Result<()> {
         loop {
             let mut packet = ffmpeg::Packet::empty();
@@ -314,73 +305,5 @@ impl ExportEncoder {
                 Err(error) => return Err(error).context("Draining export audio encoder"),
             }
         }
-    }
-}
-
-/// A pool of BGRA CVPixelBuffers that the VideoToolbox encoder reads directly.
-#[cfg(target_os = "macos")]
-struct VideoToolboxFrames {
-    context: *mut ffmpeg::ffi::AVBufferRef,
-}
-
-// Private APIs only
-#[cfg(target_os = "macos")]
-impl VideoToolboxFrames {
-    fn new(width: u32, height: u32) -> Result<Self> {
-        // SAFETY: every FFmpeg reference created here is released on error or in Drop.
-        unsafe {
-            let mut device = std::ptr::null_mut();
-            if ffmpeg::ffi::av_hwdevice_ctx_create(
-                &mut device,
-                ffmpeg::ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VIDEOTOOLBOX,
-                std::ptr::null(),
-                std::ptr::null_mut(),
-                0,
-            ) < 0
-            {
-                bail!("Could not create the VideoToolbox device");
-            }
-            let mut context = ffmpeg::ffi::av_hwframe_ctx_alloc(device);
-            ffmpeg::ffi::av_buffer_unref(&mut device); // 帧上下文自己持有设备引用。
-            if context.is_null() {
-                bail!("Could not allocate VideoToolbox frames");
-            }
-            let frames = (*context).data as *mut ffmpeg::ffi::AVHWFramesContext;
-            (*frames).format = ffmpeg::ffi::AVPixelFormat::AV_PIX_FMT_VIDEOTOOLBOX;
-            (*frames).sw_format = ffmpeg::ffi::AVPixelFormat::AV_PIX_FMT_BGRA;
-            (*frames).width = i32::try_from(width).context("Export width is too large")?;
-            (*frames).height = i32::try_from(height).context("Export height is too large")?;
-            if ffmpeg::ffi::av_hwframe_ctx_init(context) < 0 {
-                ffmpeg::ffi::av_buffer_unref(&mut context);
-                bail!("Could not initialize {width}x{height} BGRA VideoToolbox frames");
-            }
-            Ok(Self { context })
-        }
-    }
-
-    /// Copies `bgra` into a pooled CVPixelBuffer held by `frame`.
-    fn upload(
-        &mut self,
-        bgra: &ffmpeg::frame::Video,
-        frame: &mut ffmpeg::frame::Video,
-    ) -> Result<()> {
-        // SAFETY: `frame` is empty, and both frames stay alive for the calls.
-        unsafe {
-            if ffmpeg::ffi::av_hwframe_get_buffer(self.context, frame.as_mut_ptr(), 0) < 0 {
-                bail!("Could not get a VideoToolbox frame");
-            }
-            if ffmpeg::ffi::av_hwframe_transfer_data(frame.as_mut_ptr(), bgra.as_ptr(), 0) < 0 {
-                bail!("Could not upload export pixels to VideoToolbox");
-            }
-        }
-        Ok(())
-    }
-}
-
-#[cfg(target_os = "macos")]
-impl Drop for VideoToolboxFrames {
-    fn drop(&mut self) {
-        // SAFETY: `context` is the reference created in `new`.
-        unsafe { ffmpeg::ffi::av_buffer_unref(&mut self.context) };
     }
 }

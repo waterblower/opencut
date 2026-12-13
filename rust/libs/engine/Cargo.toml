@@ -18,6 +18,9 @@ smallvec.workspace = true
 ulid.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Window::rendered_scene is exposed only with bench-support.
+gpui = { workspace = true, features = ["bench-support"] }
+gpui_platform_apple = { path = "../../vendor/gpui_platform_apple", features = ["headless-renderer"] }
 core-foundation.workspace = true
 core-video = { workspace = true, features = ["metal"] }
 objc2-core-foundation = "0.3"
