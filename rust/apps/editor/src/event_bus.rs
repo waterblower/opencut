@@ -11,6 +11,7 @@ use crate::layout::{RULER_HEIGHT, TIMELINE_PADDING, TRACK_HEIGHT, track_index_at
 use crate::preview::{PreviewTarget, timeline_preview_target};
 use crate::preview_events::PreviewEvent;
 use ::timeline::{Asset, MediaKind, TimelineEditingState};
+use tokio_util::task::AbortOnDropHandle;
 
 use crate::project_settings::{ProjectLocalSettings, save_project_local_settings};
 use crate::property_panel::{PropertyPanel, current_property_panel};
@@ -232,7 +233,7 @@ pub(crate) async fn handle_event(
                     }
                 },
             };
-            if let Err(error) = cx.update(|cx| {
+            let opening = cx.update(|cx| {
                 transcription_window::open(
                     source_path,
                     scope,
@@ -241,7 +242,11 @@ pub(crate) async fn handle_event(
                     event_bus,
                     cx,
                 )
-            }) {
+            });
+            if let Err(error) = match opening {
+                Ok(task) => task.await,
+                Err(error) => Err(error),
+            } {
                 log::error!("Could not open transcription window: {error:?}");
             }
         }
@@ -289,66 +294,59 @@ pub(crate) async fn handle_event(
                             }
                         };
                         let srt_path = project_root.join(file_name);
-                        let (wav, api_key) = cx
-                            .update(|cx| {
-                                gpui_tokio::Tokio::spawn(cx, async move {
-                                    let settings = GlobalEditorSettings::load()?;
-                                    log::info!(
-                                        "Transcribing audio with MiniMax: {}",
-                                        source_path.display()
-                                    );
-                                    let wav = match scope {
-                                        TranscriptionScope::Clip(range) => {
-                                            transcribe::audio::extract_audio_range_as_wav(
-                                                &source_path,
-                                                range.start,
-                                                range.end,
-                                            )?
-                                        }
-                                        TranscriptionScope::File => {
-                                            transcribe::audio::extract_audio_as_wav(&source_path)?
-                                        }
-                                        TranscriptionScope::Timeline => {
-                                            let document =
-                                                TimelineSerialization::load(&source_path)?;
-                                            let timeline_directory = source_path
-                                                .parent()
-                                                .context("Timeline path has no parent directory")?;
-                                            let pcm = mix_timeline_audio_mono(
-                                                &document.editing_state,
-                                                timeline_directory,
-                                                16_000,
-                                            )?;
-                                            let mut wav = vec![0_u8; 44];
-                                            for sample in pcm {
-                                                wav.extend_from_slice(&sample.to_le_bytes());
-                                            }
-                                            transcribe::audio::write_wav_header(wav)?
-                                        }
-                                    };
-                                    Ok::<_, anyhow::Error>((wav, settings.minimax_api_key))
-                                })
-                            })
-                            .await
-                            .context("Audio preparation task failed")??;
+                        let (wav, api_key) = AbortOnDropHandle::new(tokio::spawn(async move {
+                            let settings = GlobalEditorSettings::load()?;
+                            log::info!(
+                                "Transcribing audio with MiniMax: {}",
+                                source_path.display()
+                            );
+                            let wav = match scope {
+                                TranscriptionScope::Clip(range) => {
+                                    transcribe::audio::extract_audio_range_as_wav(
+                                        &source_path,
+                                        range.start,
+                                        range.end,
+                                    )?
+                                }
+                                TranscriptionScope::File => {
+                                    transcribe::audio::extract_audio_as_wav(&source_path)?
+                                }
+                                TranscriptionScope::Timeline => {
+                                    let document = TimelineSerialization::load(&source_path)?;
+                                    let timeline_directory = source_path
+                                        .parent()
+                                        .context("Timeline path has no parent directory")?;
+                                    let pcm = mix_timeline_audio_mono(
+                                        &document.editing_state,
+                                        timeline_directory,
+                                        16_000,
+                                    )?;
+                                    let mut wav = vec![0_u8; 44];
+                                    for sample in pcm {
+                                        wav.extend_from_slice(&sample.to_le_bytes());
+                                    }
+                                    transcribe::audio::write_wav_header(wav)?
+                                }
+                            };
+                            Ok::<_, anyhow::Error>((wav, settings.minimax_api_key))
+                        }))
+                        .await
+                        .context("Audio preparation task failed")??;
                         view.update(cx, |view, cx| {
                             view.stage = TranscriptionStage::Transcribing;
                             cx.notify();
                         })?;
-                        let srt = cx
-                            .update(|cx| {
-                                gpui_tokio::Tokio::spawn(cx, async move {
-                                    let srt = transcribe::transcribe_wav(
-                                        wav,
-                                        &api_key,
-                                        &transcribe::Options::default(),
-                                    )
-                                    .await?;
-                                    transcribe::subtitles::merge_srt_sections(&srt)
-                                })
-                            })
-                            .await
-                            .context("Transcription task failed")??;
+                        let srt = AbortOnDropHandle::new(tokio::spawn(async move {
+                            let srt = transcribe::transcribe_wav(
+                                wav,
+                                &api_key,
+                                &transcribe::Options::default(),
+                            )
+                            .await?;
+                            transcribe::subtitles::merge_srt_sections(&srt)
+                        }))
+                        .await
+                        .context("Transcription task failed")??;
                         view.update(cx, |view, cx| {
                             view.stage = TranscriptionStage::Saving;
                             cx.notify();
@@ -382,8 +380,8 @@ pub(crate) async fn handle_event(
                 Ok(root) => root,
                 Err(error) => panic!("could not open {}: {error}", project_path.display()),
             };
-            let switched = project.update(cx, |project, cx| {
-                let ready = match project.window.update(cx, |editor, _, cx| {
+            let ready = project.update(cx, |project, cx| {
+                match project.window.update(cx, |editor, _, cx| {
                     match editor.prepare_project_switch() {
                         Ok(()) => true,
                         Err(error) => {
@@ -397,10 +395,19 @@ pub(crate) async fn handle_event(
                 }) {
                     Ok(ready) => ready,
                     Err(error) => panic!("could not reach the editor: {error}"),
-                };
-                if !ready {
-                    return false;
                 }
+            });
+            if !ready {
+                return;
+            }
+            let window = match open_editor_window(root.clone(), event_bus, cx).await {
+                Ok(window) => window,
+                Err(error) => {
+                    log::error!("Could not open editor window: {error:?}");
+                    return;
+                }
+            };
+            project.update(cx, |project, cx| {
                 drop(project.close_subscription.take());
                 if let Err(error) = project
                     .window
@@ -408,10 +415,7 @@ pub(crate) async fn handle_event(
                 {
                     panic!("could not close editor: {error}");
                 }
-                project.window = match open_editor_window(root.clone(), event_bus, cx) {
-                    Ok(window) => window,
-                    Err(error) => panic!("could not open editor window: {error:?}"),
-                };
+                project.window = window;
                 project.close_subscription = Some(cx.on_window_closed(quit_after_last_window));
                 if let Err(error) = project
                     .window
@@ -419,11 +423,7 @@ pub(crate) async fn handle_event(
                 {
                     panic!("could not reach the editor: {error}");
                 }
-                true
             });
-            if !switched {
-                return;
-            }
             let mut settings = match GlobalEditorSettings::load() {
                 Ok(settings) => settings,
                 Err(error) => {
@@ -459,9 +459,11 @@ async fn handle_app_event(
 ) -> Result<()> {
     match event {
         AppEvent::OpenExportWindow { timeline_path } => {
-            editor.update(cx, |editor, cx| {
-                editor.open_export_window(timeline_path, cx)
-            })?;
+            editor
+                .update(cx, |editor, cx| {
+                    editor.open_export_window(timeline_path, cx)
+                })?
+                .await?;
         }
         AppEvent::Preview(preview_event) => match preview_event {
             PreviewEvent::SelectFile(path) => {

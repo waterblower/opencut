@@ -21,7 +21,7 @@ pub(crate) fn open(
     project_root: PathBuf,
     event_bus: Entity<EventBus>,
     cx: &mut App,
-) -> Result<Entity<TranscriptionWindow>> {
+) -> Result<Task<Result<()>>> {
     for handle in cx.windows() {
         let Some(window) = handle.downcast::<TranscriptionWindow>() else {
             continue;
@@ -40,16 +40,16 @@ pub(crate) fn open(
                 view.event_bus = event_bus;
             }
         });
-        return Ok(view);
+        return Ok(Task::ready(Ok(())));
     }
     let bounds = Bounds::centered(None, size(px(600.0), px(400.0)), cx);
-    let handle = cx.open_window(
+    let opening = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             focus: true,
             ..WindowOptions::default()
         },
-        |window, cx| {
+        move |window, cx| {
             let view = cx.new(|_| TranscriptionWindow {
                 source_path,
                 scope,
@@ -67,8 +67,8 @@ pub(crate) fn open(
             });
             view
         },
-    )?;
-    handle.entity(cx)
+    );
+    Ok(cx.spawn(async move |_| opening.await.map(|_| ())))
 }
 
 /// What part of `source_path` a transcription window transcribes.

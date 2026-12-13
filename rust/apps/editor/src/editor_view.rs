@@ -299,9 +299,14 @@ impl Editor {
                             .px_0()
                             .on_click(cx.listener(|_, _, _, cx| {
                                 let event_bus = cx.new(|_| EventBus {});
-                                if let Err(error) = project_picker::open(cx, event_bus, None) {
-                                    log::error!("Could not open project picker: {error:?}");
-                                }
+                                cx.spawn(async move |_, cx| {
+                                    if let Err(error) =
+                                        project_picker::open(cx, event_bus, None).await
+                                    {
+                                        log::error!("Could not open project picker: {error:?}");
+                                    }
+                                })
+                                .detach();
                             })),
                     )
                     .child(

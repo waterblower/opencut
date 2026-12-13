@@ -49,7 +49,7 @@ fn main() -> Result<()> {
             focus: true,
             ..WindowOptions::default()
         };
-        cx.open_window(options, move |window, cx| {
+        let opening = cx.open_window(options, move |window, cx| {
             let (player, task) = match input_file_type {
                 InputFileType::Timeline => match open_timeline(&path) {
                     Ok(player) => {
@@ -99,9 +99,12 @@ fn main() -> Result<()> {
                 focus_handle,
                 player,
             })
+        });
+        cx.spawn(async move |cx| {
+            opening.await.expect("failed to create the player window");
+            cx.update(|cx| cx.activate(true));
         })
-        .expect("failed to create the player window");
-        cx.activate(true);
+        .detach();
     });
     Ok(())
 }

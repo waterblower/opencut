@@ -20,9 +20,9 @@ impl Editor {
         &self,
         timeline_path: PathBuf,
         cx: &mut Context<Self>,
-    ) -> Result<()> {
+    ) -> Result<gpui::Task<Result<()>>> {
         let Some(timeline) = self.timeline.as_ref() else {
-            return Ok(());
+            return Ok(gpui::Task::ready(Ok(())));
         };
         ensure!(
             timeline.path == timeline_path,
@@ -42,13 +42,13 @@ impl Editor {
             .collect::<Vec<_>>();
         let event_bus = self.event_bus.clone();
         let bounds = Bounds::centered(None, size(px(560.0), px(756.0)), cx);
-        cx.open_window(
+        let opening = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 focus: true,
                 ..WindowOptions::default()
             },
-            |window, cx| {
+            move |window, cx| {
                 let view = cx.new(|cx| {
                     let return_focus = cx.focus_handle();
                     let bitrate_input = cx.new(|cx| {
@@ -71,8 +71,8 @@ impl Editor {
                 });
                 view
             },
-        )?;
-        Ok(())
+        );
+        Ok(cx.spawn(async move |_, _| opening.await.map(|_| ())))
     }
 }
 

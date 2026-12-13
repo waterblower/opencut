@@ -19,7 +19,9 @@ ulid.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation.workspace = true
-core-video.workspace = true
+core-video = { workspace = true, features = ["metal"] }
+objc2-core-foundation = "0.3"
+objc2-core-video = { version = "0.3", default-features = false, features = ["CVPixelBuffer"] }
 metal.workspace = true
 objc = "0.2"
 

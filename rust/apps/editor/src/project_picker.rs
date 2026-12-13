@@ -5,7 +5,7 @@ use crate::theme;
 use crate::{open_project, quit_after_last_window};
 use anyhow::{Result, bail};
 use gpui::{
-    Animation, AnimationExt, App, Bounds, Context, FontWeight, IntoElement, PathPromptOptions,
+    Animation, AnimationExt, AsyncApp, Bounds, Context, FontWeight, IntoElement, PathPromptOptions,
     Render, Transformation, Window, WindowBounds, WindowOptions, div, img, percentage, px, rgb,
     size, svg,
 };
@@ -13,37 +13,44 @@ use gpui::{Entity, prelude::*};
 use std::path::PathBuf;
 use std::time::Duration;
 
-pub(crate) fn open(
-    cx: &mut App,
+pub(crate) async fn open(
+    cx: &mut AsyncApp,
     event_bus: Entity<EventBus>,
     missing_project: Option<PathBuf>,
 ) -> Result<()> {
-    for existing_window in cx.windows() {
-        if let Some(picker_window) = existing_window.downcast::<ProjectPicker>() {
-            picker_window.update(cx, |_, window, _| window.activate_window())?;
-            cx.activate(true);
-            return Ok(());
+    let opening = cx.update(|cx| -> Result<_> {
+        for existing_window in cx.windows() {
+            if let Some(picker_window) = existing_window.downcast::<ProjectPicker>() {
+                picker_window.update(cx, |_, window, _| window.activate_window())?;
+                cx.activate(true);
+                return Ok(None);
+            }
         }
+        let bounds = Bounds::centered(None, size(px(560.0), px(380.0)), cx);
+        Ok(Some(cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(560.0), px(380.0))),
+                focus: true,
+                ..WindowOptions::default()
+            },
+            move |_, cx| {
+                cx.new(|_| ProjectPicker {
+                    event_bus,
+                    choosing: false,
+                    error: None,
+                    missing_project,
+                })
+            },
+        )))
+    })?;
+    if let Some(opening) = opening {
+        opening.await?;
+        cx.update(|cx| {
+            cx.on_window_closed(quit_after_last_window).detach();
+            cx.activate(true);
+        });
     }
-    let bounds = Bounds::centered(None, size(px(560.0), px(380.0)), cx);
-    cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(560.0), px(380.0))),
-            focus: true,
-            ..WindowOptions::default()
-        },
-        |_, cx| {
-            cx.new(|_| ProjectPicker {
-                event_bus,
-                choosing: false,
-                error: None,
-                missing_project,
-            })
-        },
-    )?;
-    cx.on_window_closed(quit_after_last_window).detach();
-    cx.activate(true);
     Ok(())
 }
 
@@ -95,18 +102,16 @@ impl ProjectPicker {
             }
             match result {
                 Ok(Some(root)) => {
-                    cx.update(|cx| {
-                        if let Err(error) = open_project(cx, root, event_bus) {
-                            log::error!("Could not open project folder: {error:?}");
-                            let _ = picker.update(cx, |picker, cx| {
-                                picker.choosing = false;
-                                picker.error = Some(format!("{error:#}"));
-                                cx.notify();
-                            });
-                            return;
-                        }
-                        let _ = picker_window.update(cx, |_, window, _| window.remove_window());
-                    });
+                    if let Err(error) = open_project(cx, root, event_bus).await {
+                        log::error!("Could not open project folder: {error:?}");
+                        let _ = picker.update(cx, |picker, cx| {
+                            picker.choosing = false;
+                            picker.error = Some(format!("{error:#}"));
+                            cx.notify();
+                        });
+                        return;
+                    }
+                    let _ = picker_window.update(cx, |_, window, _| window.remove_window());
                 }
                 outcome => {
                     let _ = picker.update(cx, |picker, cx| {

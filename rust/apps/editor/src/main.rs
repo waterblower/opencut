@@ -67,8 +67,8 @@ use editor::{Editor, load_active_timeline};
 use event_bus::{EventBus, handle_event};
 use global_settings::GlobalEditorSettings;
 use gpui::{
-    App, Bounds, Entity, Subscription, WindowBounds, WindowHandle, WindowOptions, prelude::*, px,
-    size,
+    App, AsyncApp, Bounds, Entity, Subscription, WindowBounds, WindowHandle, WindowOptions,
+    prelude::*, px, size,
 };
 use gpui_platform::application;
 use preview::PreviewTarget;
@@ -96,6 +96,8 @@ fn main() -> anyhow::Result<()> {
 
     let settings = GlobalEditorSettings::load()?;
 
+    let runtime = tokio::runtime::Runtime::new()?;
+    let _guard = runtime.enter();
     application().with_assets(EditorAssets).run(move |cx| {
         #[cfg(target_os = "macos")]
         if let Err(error) = set_dock_icon() {
@@ -104,30 +106,32 @@ fn main() -> anyhow::Result<()> {
             return;
         }
 
-        gpui_tokio::init(cx);
         gpui_inspector::init(cx);
         actions::bind_keys(cx);
         cx.set_quit_mode(gpui::QuitMode::Explicit);
 
         let event_bus = cx.new(|_| EventBus {});
 
-        // Restore the previous project when its folder is still available.
-        if settings.project_root.is_dir() {
-            if let Err(error) = open_project(cx, settings.project_root, event_bus) {
-                log::error!("{error:?}");
-                cx.quit();
+        cx.spawn(async move |cx| {
+            // Restore the previous project when its folder is still available.
+            if settings.project_root.is_dir() {
+                if let Err(error) = open_project(cx, settings.project_root, event_bus).await {
+                    log::error!("{error:?}");
+                    cx.update(|cx| cx.quit());
+                }
+                return;
             }
-            return;
-        }
-        let missing_project = if settings.project_root.as_os_str().is_empty() {
-            None
-        } else {
-            Some(settings.project_root)
-        };
-        if let Err(error) = project_picker::open(cx, event_bus, missing_project) {
-            log::error!("Could not open project picker: {error:?}");
-            cx.quit();
-        }
+            let missing_project = if settings.project_root.as_os_str().is_empty() {
+                None
+            } else {
+                Some(settings.project_root)
+            };
+            if let Err(error) = project_picker::open(cx, event_bus, missing_project).await {
+                log::error!("Could not open project picker: {error:?}");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
     });
     Ok(())
 }
@@ -138,24 +142,31 @@ struct OpenProject {
     close_subscription: Option<Subscription>,
 }
 
-fn open_project(cx: &mut App, project_root: PathBuf, event_bus: Entity<EventBus>) -> Result<()> {
-    let window = open_editor_window(project_root, event_bus.clone(), cx)?;
-
-    let close_subscription = cx.on_window_closed(quit_after_last_window);
-    let project = cx.new(|_| OpenProject {
-        window,
-        close_subscription: Some(close_subscription),
-    });
-    cx.subscribe(&event_bus, move |event_bus, event, cx| {
-        let project_for_task = project.clone();
-        let owned_event = event.clone();
-        cx.spawn(async move |cx| handle_event(cx, project_for_task, event_bus, owned_event).await)
+async fn open_project(
+    cx: &mut AsyncApp,
+    project_root: PathBuf,
+    event_bus: Entity<EventBus>,
+) -> Result<()> {
+    let window = open_editor_window(project_root, event_bus.clone(), cx).await?;
+    cx.update(|cx| {
+        let close_subscription = cx.on_window_closed(quit_after_last_window);
+        let project = cx.new(|_| OpenProject {
+            window,
+            close_subscription: Some(close_subscription),
+        });
+        cx.subscribe(&event_bus, move |event_bus, event, cx| {
+            let project_for_task = project.clone();
+            let owned_event = event.clone();
+            cx.spawn(async move |cx| {
+                handle_event(cx, project_for_task, event_bus, owned_event).await
+            })
             .detach();
+        })
+        .detach();
+        // 订阅建立之后再触发，否则 WaveformsNeeded 事件没有处理者。
+        window.update(cx, |editor, _, cx| editor.schedule_project_waveforms(cx))?;
+        Ok(())
     })
-    .detach();
-    // 订阅建立之后再触发，否则 WaveformsNeeded 事件没有处理者。
-    window.update(cx, |editor, _, cx| editor.schedule_project_waveforms(cx))?;
-    Ok(())
 }
 
 fn quit_after_last_window(cx: &mut App, _: gpui::WindowId) {
@@ -164,46 +175,48 @@ fn quit_after_last_window(cx: &mut App, _: gpui::WindowId) {
     }
 }
 
-fn open_editor_window(
+async fn open_editor_window(
     root: PathBuf,
     event_bus: Entity<EventBus>,
-    cx: &mut App,
+    cx: &mut AsyncApp,
 ) -> Result<WindowHandle<Editor>> {
-    let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);
+    let opening = cx.update(|cx| -> Result<_> {
+        let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);
 
-    // 可能失败、且不需要 cx 的准备工作，放在 cx.new 之前
-    let project_root = std::path::absolute(&root)?;
-    let timeline = load_active_timeline(&project_root)?;
-    let editor = cx.new(|cx| Editor::new(project_root, timeline, event_bus, cx));
+        // 可能失败、且不需要 cx 的准备工作，放在 cx.new 之前
+        let project_root = std::path::absolute(&root)?;
+        let timeline = load_active_timeline(&project_root)?;
+        let editor = cx.new(|cx| Editor::new(project_root, timeline, event_bus, cx));
 
-    // 预览需要 Context<Editor> 而且可能失败，所以在实体创建之后设置
-    editor.update(cx, |editor, cx| -> Result<()> {
-        editor.preview.target = match editor.timeline.as_ref() {
-            Some(timeline) => {
-                timeline_preview_target(timeline, &editor.project_root, cx).context(format!(
-                    "creating preview for timeline '{}'",
-                    timeline.path.display()
-                ))?
-            }
-            None => PreviewTarget::None,
-        };
-        Ok(())
-    })?;
+        // 预览需要 Context<Editor> 而且可能失败，所以在实体创建之后设置
+        editor.update(cx, |editor, cx| -> Result<()> {
+            editor.preview.target = match editor.timeline.as_ref() {
+                Some(timeline) => timeline_preview_target(timeline, &editor.project_root, cx)
+                    .context(format!(
+                        "creating preview for timeline '{}'",
+                        timeline.path.display()
+                    ))?,
+                None => PreviewTarget::None,
+            };
+            Ok(())
+        })?;
 
-    let window = cx
-        .open_window(
+        Ok(cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 focus: true,
                 ..WindowOptions::default()
             },
-            |window, cx| {
+            move |window, cx| {
                 editor.read(cx).focus_handle.clone().focus(window, cx);
                 editor
             },
-        )
+        ))
+    })?;
+    let window = opening
+        .await
         .context(format!("creating editor window for {}", root.display()))?;
-    cx.activate(true);
+    cx.update(|cx| cx.activate(true));
     Ok(window)
 }
 

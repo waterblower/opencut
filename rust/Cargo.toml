@@ -29,6 +29,7 @@ waveform = { path = "libs/waveform" }
 platform-fs = { path = "libs/platform-fs" }
 
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "time"] }
+tokio-util = { version = "0.7", features = ["rt"] }
 reqwest = { version = "=0.12.24", default-features = false, features = ["multipart", "rustls-tls"] }
 clap = { version = "=4.5.49", features = ["derive"] }
 schemars = { version = "=1.2.2", features = ["derive"] }
@@ -38,9 +39,8 @@ futures = { version = "0.3", default-features = false, features = ["std", "async
 cpal = "0.17.1"
 env_logger = "0.11"
 ffmpeg-next = "8.1"
-gpui = { path = "vendor/zed/crates/gpui" }
-gpui_platform = { path = "vendor/zed/crates/gpui_platform", features = ["font-kit"] }
-gpui_tokio = { path = "vendor/zed/crates/gpui_tokio" }
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "084c9de8a5343bceee6ef5c39368877d31f698d2" }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "084c9de8a5343bceee6ef5c39368877d31f698d2", features = ["font-kit"] }
 image = { version = "0.25", default-features = false, features = [
     "bmp",
     "gif",
@@ -75,8 +75,3 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
 
 [profile.dev.package."*"]
 opt-level = 1
-
-[patch."https://github.com/zed-industries/zed"]
-gpui = { path = "vendor/zed/crates/gpui" }
-gpui_macros = { path = "vendor/zed/crates/gpui_macros" }
-gpui_platform = { path = "vendor/zed/crates/gpui_platform" }

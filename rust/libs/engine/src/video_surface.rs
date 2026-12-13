@@ -7,6 +7,11 @@ use {
     crate::cpu::release_retired_surfaces,
     gpui::{ParentElement, StyledImage, canvas, div, img},
 };
+#[cfg(target_os = "macos")]
+use {
+    core_foundation::base::TCFType, objc2_core_foundation::CFRetained,
+    objc2_core_video::CVPixelBuffer, std::ptr::NonNull,
+};
 
 #[cfg(target_os = "macos")]
 pub use crate::gpu::GpuResources as SurfaceConverter;
@@ -32,10 +37,15 @@ pub fn video_surface_size(surface: &VideoSurface) -> (f32, f32) {
 /// Fills its parent with the picture.
 pub fn video_surface_view(surface: &VideoSurface, object_fit: ObjectFit) -> AnyElement {
     #[cfg(target_os = "macos")]
-    return gpui::surface(surface.clone())
-        .object_fit(object_fit)
-        .size_full()
-        .into_any_element();
+    {
+        let ptr = NonNull::new(surface.as_concrete_TypeRef()).expect("valid CoreVideo buffer");
+        // SAFETY: Both bindings wrap the same CVPixelBuffer. Retain it for GPUI's lifetime.
+        let buffer = unsafe { CFRetained::<CVPixelBuffer>::retain(ptr.cast()) };
+        return gpui::surface(buffer)
+            .object_fit(object_fit)
+            .size_full()
+            .into_any_element();
+    }
     #[cfg(not(target_os = "macos"))]
     {
         let painted = surface.clone();
