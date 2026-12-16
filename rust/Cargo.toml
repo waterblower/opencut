@@ -75,3 +75,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
 
 [profile.dev.package."*"]
 opt-level = 1
+
+# Expose a CoreVideo render target on the pinned GPUI Metal backend.
+[patch."https://github.com/zed-industries/gpui"]
+gpui_platform_apple = { path = "vendor/gpui_platform_apple" }

@@ -95,10 +95,11 @@ pub fn export_timeline(
     // ----------------------------------|
     // creating the headless GPUI window |
     // ----------------------------------|
-    // GPUI 只为 Metal 提供离屏渲染器；Windows 用从不显示的 DirectX 窗口代替。
+    #[cfg(target_os = "macos")]
+    let renderer_factory = encoder.frames.renderer_factory();
     #[cfg(target_os = "windows")]
-    let renderer_factory = crate::offscreen_windows::offscreen_renderer;
-    #[cfg(not(target_os = "windows"))]
+    let renderer_factory = || Ok(crate::offscreen_windows::offscreen_renderer());
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let renderer_factory = gpui_platform::current_headless_renderer;
     let mut cx =
         HeadlessAppContext::with_platform(platform_text_system, Arc::new(()), renderer_factory);
@@ -151,8 +152,7 @@ pub fn export_timeline(
                 let frame = decoder.frame_at(&editing_state, i.into())?;
                 let decoded = Instant::now();
 
-                // convert the GPUI element to image buffer, aka raw frame data
-                let image = cx.update_window(window.into(), |root, window, cx| {
+                let video_frame = cx.update_window(window.into(), |root, window, cx| {
                     let view = root.downcast::<ExportCanvas>().unwrap();
                     view.update(cx, |view, _| {
                         view.frame = Some(frame);
@@ -160,17 +160,17 @@ pub fn export_timeline(
 
                     window.refresh();
                     let arena = window.draw(cx);
-                    let image = window.render_to_image();
+                    let result = encoder.render_frame(window, i);
                     arena.clear(cx);
-                    image
+                    result
                 })??;
                 let rendered = Instant::now();
 
                 // send to encoder
-                encoder.video(&image, i)?;
+                encoder.video(&video_frame)?;
                 let encoded = Instant::now();
                 eprintln!(
-                    "Export frame {i}: decode={:?}, render_to_image={:?}, encode={:?}, total={:?}",
+                    "Export frame {i}: decode={:?}, render={:?}, encode={:?}, total={:?}",
                     decoded.duration_since(started),
                     rendered.duration_since(decoded),
                     encoded.duration_since(rendered),

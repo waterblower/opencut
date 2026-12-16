@@ -1525,6 +1525,7 @@ dependencies = [
  "ffmpeg-next",
  "gpui",
  "gpui_platform",
+ "gpui_platform_apple",
  "image",
  "media-backend",
  "metal",
@@ -2135,6 +2136,7 @@ dependencies = [
  "async-task",
  "backtrace",
  "bitflags 2.13.2",
+ "criterion",
  "derive_more",
  "embed-resource",
  "env_logger",
@@ -2150,6 +2152,7 @@ dependencies = [
  "gpui_shared_string",
  "gpui_sum_tree",
  "gpui_util",
+ "hdrhistogram",
  "heapless",
  "icu_properties",
  "icu_segmenter",
@@ -2264,7 +2267,6 @@ dependencies = [
 [[package]]
 name = "gpui_platform_apple"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=084c9de8a5343bceee6ef5c39368877d31f698d2#084c9de8a5343bceee6ef5c39368877d31f698d2"
 dependencies = [
  "anyhow",
  "async-task",
@@ -2604,6 +2606,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
 dependencies = [
  "foldhash",
+]
+
+[[package]]
+name = "hdrhistogram"
+version = "7.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f49d1053f4708f0af3cf9fc5bffc7e68a914a3c45becb231c80068c9c3f78bea"
+dependencies = [
+ "byteorder",
+ "num-traits",
 ]
 
 [[package]]
