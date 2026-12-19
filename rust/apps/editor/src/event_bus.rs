@@ -150,47 +150,49 @@ pub(crate) async fn handle_event(
         } => {
             // macOS 平台必须在主线程创建；线程安全的文字系统交给导出线程。
             let platform_text_system = cx.update(|_| export_text_system());
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let directory = timeline_path
-                        .parent()
-                        .context("Timeline path has no parent directory")?;
-                    let completion = export_timeline(
-                        &document,
-                        &output_path,
-                        &ExportOption {
-                            project_root: directory.to_path_buf(),
-                            video_bitrate,
-                            overwrite,
-                        },
-                        platform_text_system,
-                        &control,
-                    )?;
-                    match completion {
-                        ExportCompletion::Stopped => {
-                            return Ok(completion); // 停止的导出不留下字幕文件
-                        }
-                        ExportCompletion::Completed => {
-                            let output_stem = output_path
-                                .file_stem()
-                                .context("Export path has no file name")?
-                                .to_string_lossy();
-                            let tracks = &document.editing_state.tracks;
-                            for track in tracks
-                                .iter()
-                                .filter(|track| subtitle_track_ids.contains(&track.id))
-                            {
-                                let srt = text_track_to_srt(&document.editing_state, track.id)?;
-                                let srt_path = output_path
-                                    .with_file_name(format!("{output_stem}_{}.srt", track.name));
-                                srt.write_to(&srt_path, overwrite)?;
-                            }
+            // HeadlessAppContext 会在线程上安装 GPUI profiler，不能在 GPUI 已开始计时的任务中创建。
+            let export = tokio::task::spawn_blocking(move || {
+                let directory = timeline_path
+                    .parent()
+                    .context("Timeline path has no parent directory")?;
+                let completion = export_timeline(
+                    &document,
+                    &output_path,
+                    &ExportOption {
+                        project_root: directory.to_path_buf(),
+                        video_bitrate,
+                        overwrite,
+                    },
+                    platform_text_system,
+                    &control,
+                )?;
+                match completion {
+                    ExportCompletion::Stopped => {
+                        return Ok(completion); // 停止的导出不留下字幕文件
+                    }
+                    ExportCompletion::Completed => {
+                        let output_stem = output_path
+                            .file_stem()
+                            .context("Export path has no file name")?
+                            .to_string_lossy();
+                        let tracks = &document.editing_state.tracks;
+                        for track in tracks
+                            .iter()
+                            .filter(|track| subtitle_track_ids.contains(&track.id))
+                        {
+                            let srt = text_track_to_srt(&document.editing_state, track.id)?;
+                            let srt_path = output_path
+                                .with_file_name(format!("{output_stem}_{}.srt", track.name));
+                            srt.write_to(&srt_path, overwrite)?;
                         }
                     }
-                    anyhow::Ok(completion)
-                })
-                .await;
+                }
+                anyhow::Ok(completion)
+            });
+            let result = match export.await {
+                Ok(result) => result,
+                Err(error) => Err(anyhow!(error).context("Export worker failed")),
+            };
             let state = match result {
                 Ok(ExportCompletion::Completed) => ExportState::Complete,
                 Ok(ExportCompletion::Stopped) => ExportState::Stopped,
