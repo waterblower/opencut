@@ -57,7 +57,6 @@ serde_json = "1"
 unicode-segmentation = "1"
 unicode-script = "0.5.8"
 ulid = { version = "3", features = ["serde"] }
-block2 = "0.6"
 core-foundation = "0.10"
 core-video = "0.5.2"
 metal = "0.33"
