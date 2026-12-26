@@ -1,4 +1,4 @@
-import { PlaybackIcon, VideoPlayer } from "../components/video-player.tsx";
+import { FullscreenButton, PlaybackIcon, VideoPlayer } from "../components/video-player.tsx";
 import type { Child, Markup } from "@design/jsx/jsx-runtime";
 
 export default function VideoPlayerPage(): Markup {
@@ -68,14 +68,14 @@ export default function VideoPlayerPage(): Markup {
             file="devlog 7.timeline"
           />
         </Figure>
-        <Figure title="Narrow panel" caption="File name truncates first; time and button keep their size">
+        <Figure title="Narrow panel" caption="File name truncates first; time and buttons keep their size">
           <VideoPlayer
             width={360}
             icon="play"
             progress={73.3}
             time="0:21"
             total="1:34"
-            file="interview-camera-a-take-03…"
+            file="interview-camera-a-ta…"
           />
         </Figure>
       </div>
@@ -94,6 +94,26 @@ export default function VideoPlayerPage(): Markup {
             <Row icon="play" state="Play" when="Paused, or before the first frame" />
             <Row icon="pause" state="Pause" when="Playing" />
             <Row icon="replay" state="Replay" when="Ended" last />
+          </tbody>
+        </table>
+      </section>
+      <section class="mt-12 border-t border-border pt-[37px]">
+        <h2 class="text-xl leading-7 font-bold">Fullscreen button</h2>
+        <p class="mt-[3px] text-sm leading-5 text-dim">
+          24px square after the file name. The icon shows what a click does.
+        </p>
+        <table class="mt-[27px] w-[480px] rounded-[10px] border border-border bg-panel text-[13px] leading-none text-text shadow-[0_6px_0_rgb(0_0_0/0.35)]">
+          <thead>
+            <tr class="h-9 border-b border-divider text-[11px] tracking-[0.6px] text-muted">
+              <th class="w-20 pl-4 text-left font-semibold">ICON</th>
+              <th class="w-20 text-left font-semibold">HOVER</th>
+              <th class="w-[104px] text-left font-semibold">STATE</th>
+              <th class="text-left font-semibold">WHEN</th>
+            </tr>
+          </thead>
+          <tbody>
+            <FullscreenRow action="enter" state="Enter" when="In the editor window" />
+            <FullscreenRow action="exit" state="Exit" when="In fullscreen" last />
           </tbody>
         </table>
       </section>
@@ -116,6 +136,21 @@ function Row(props: { icon: "play" | "pause" | "replay"; state: string; when: st
     <tr class={`h-14 ${props.last ? "" : "border-b border-divider"}`}>
       <td class="pl-4">
         <PlaybackIcon icon={props.icon} class="size-9" />
+      </td>
+      <td class="font-semibold">{props.state}</td>
+      <td class="text-muted">{props.when}</td>
+    </tr>
+  );
+}
+
+function FullscreenRow(props: { action: "enter" | "exit"; state: string; when: string; last?: boolean }): Markup {
+  return (
+    <tr class={`h-14 ${props.last ? "" : "border-b border-divider"}`}>
+      <td class="pl-4">
+        <FullscreenButton action={props.action} />
+      </td>
+      <td>
+        <FullscreenButton action={props.action} hover />
       </td>
       <td class="font-semibold">{props.state}</td>
       <td class="text-muted">{props.when}</td>

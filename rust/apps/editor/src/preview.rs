@@ -1,13 +1,14 @@
+use crate::actions::ToggleFullscreen;
 use crate::asset::IconName;
 use crate::editor::Editor;
 use crate::preview_image::preview_image_file;
-use crate::theme::MUTED;
+use crate::theme::{MUTED, SURFACE_HOVER, TEXT};
 use crate::timeline::{TimelinePlayerExt, TimelineRuntimeState};
 use anyhow::{Context as _, Result};
 use gpui::prelude::*;
 use gpui::{
-    BorderStyle, Bounds, DragMoveEvent, Empty, Entity, FontWeight, MouseButton, Pixels,
-    ScrollHandle, canvas, div, point, px, quad, rgb, size, svg,
+    BorderStyle, Bounds, CursorStyle, DragMoveEvent, Empty, Entity, FontWeight, MouseButton,
+    Pixels, ScrollHandle, Window, canvas, div, point, px, quad, rgb, size, svg,
 };
 use player_ui::audio_player::AudioPlayer;
 use player_ui::timeline_player::TimelinePlayer;
@@ -28,6 +29,7 @@ pub(crate) enum PreviewTarget {
     },
     VideoFile {
         _task: gpui::Task<()>, // 按字段声明顺序释放：先取消播放任务，再释放播放器。
+        _subscription: gpui::Subscription, // 预览替换时取消观察；播放器通知只触发编辑器重绘。
         path: PathBuf,
         player: Entity<VideoPlayer>,
     },
@@ -253,8 +255,10 @@ impl Editor {
                 .into_any_element(),
             PreviewTarget::Timeline { player, .. } => {
                 let picture = self.preview_timeline_picture(player, cx);
-                let player_view =
-                    player.update(cx, |player, cx| player.render_with_picture(picture, cx));
+                let fullscreen_button = fullscreen_button_view(&self.preview.fullscreen, cx);
+                let player_view = player.update(cx, |player, cx| {
+                    player.render_with_picture(picture, Some(fullscreen_button), cx)
+                });
                 div()
                     .relative()
                     .w(px(width))
@@ -263,11 +267,17 @@ impl Editor {
                     .child(self.preview_text_overlay(player, cx))
                     .into_any_element()
             }
-            PreviewTarget::VideoFile { player, .. } => div()
-                .w(px(width))
-                .h(px(height))
-                .child(player.clone())
-                .into_any_element(),
+            PreviewTarget::VideoFile { player, .. } => {
+                let fullscreen_button = fullscreen_button_view(&self.preview.fullscreen, cx);
+                let player_view = player.update(cx, |player, cx| {
+                    player.render_with_fullscreen_button(Some(fullscreen_button), cx)
+                });
+                div()
+                    .w(px(width))
+                    .h(px(height))
+                    .child(player_view)
+                    .into_any_element()
+            }
             PreviewTarget::AudioFile { player, .. } => div()
                 .w(px(width))
                 .h(px(height))
@@ -278,12 +288,74 @@ impl Editor {
             }
         }
     }
+
+    /// Follows the window into and out of system fullscreen, including when the user leaves it
+    /// with the system's own controls.
+    pub(crate) fn sync_preview_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match (&self.preview.fullscreen, window.is_fullscreen()) {
+            (PreviewFullscreen::Entering, true) => {
+                self.preview.fullscreen = PreviewFullscreen::On {
+                    restore_window: true,
+                };
+            }
+            (PreviewFullscreen::On { .. }, false) => {
+                self.preview.fullscreen = PreviewFullscreen::Off;
+                cx.notify();
+            }
+            (PreviewFullscreen::Off, _)
+            | (PreviewFullscreen::Entering, false)
+            | (PreviewFullscreen::On { .. }, true) => {
+                // do nothing
+            }
+        }
+    }
 }
 
 pub(crate) struct PreviewState {
     pub(crate) target: PreviewTarget,
-    pub(crate) fullscreen: bool,
+    pub(crate) fullscreen: PreviewFullscreen,
     pub(crate) error_scroll: ScrollHandle,
+}
+
+pub(crate) enum PreviewFullscreen {
+    Off,
+    Entering, // 已请求系统全屏，窗口还没有报告进入；此时窗口不是全屏不代表用户已退出。
+    On {
+        restore_window: bool, // 窗口是否由预览带入全屏；原本就全屏的窗口在退出预览后保持全屏。
+    },
+}
+
+fn fullscreen_button_view(
+    fullscreen: &PreviewFullscreen,
+    cx: &mut Context<Editor>,
+) -> gpui::AnyElement {
+    let icon = match fullscreen {
+        PreviewFullscreen::Off => IconName::Maximize,
+        PreviewFullscreen::Entering | PreviewFullscreen::On { .. } => IconName::Minimize,
+    };
+    div()
+        .id("preview-fullscreen")
+        .group("preview-fullscreen")
+        .size(px(24.0))
+        .mr(px(-5.0)) // 让 14px 图标的右边缘与进度条末端对齐。
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.0))
+        .cursor(CursorStyle::PointingHand)
+        .hover(|style| style.bg(rgb(SURFACE_HOVER)))
+        .on_click(cx.listener(|editor, _, window, cx| {
+            editor.action_toggle_fullscreen(&ToggleFullscreen, window, cx);
+        }))
+        .child(
+            svg()
+                .path(icon.path())
+                .size(px(14.0))
+                .text_color(rgb(0xb4b4bc))
+                .group_hover("preview-fullscreen", |style| style.text_color(rgb(TEXT))),
+        )
+        .into_any_element()
 }
 
 fn error_scroll_thumb_height(scroll: &ScrollHandle, track_height: f32) -> f32 {
