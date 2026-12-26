@@ -14,6 +14,7 @@ FFmpeg environment:
 ```sh
 cargo cli --help
 cargo cli probe /path/to/media.mp4 --json
+cargo cli schema
 cargo cli validate scenes/episode.timeline.json --json
 cargo cli probe scenes/episode.timeline.json --json
 ```
@@ -111,7 +112,8 @@ to check those files. The separate `inspect` command has been removed.
 
 ## Shared timeline contract
 
-See the [complete example](../../libs/timeline/tests/fixtures/shared.timeline.json).
+`opencut schema` prints the JSON Schema of timeline files, generated from the shared Rust
+types. See also the [complete example](../../libs/timeline/tests/fixtures/shared.timeline.json).
 
 - Root fields are `editing_state` and `view_state`. Editing state contains
   `settings`, `assets`, `tracks`, and `clips`.

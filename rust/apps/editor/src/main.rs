@@ -1,5 +1,6 @@
 mod actions;
 mod asset;
+mod claude_skill;
 mod clip_placement;
 mod context_menu;
 mod debug_state;
@@ -63,6 +64,7 @@ mod waveform;
 use crate::preview::timeline_preview_target;
 use anyhow::{Context as _, Result};
 use asset::EditorAssets;
+use claude_skill::add_claude_skill;
 use editor::{Editor, load_active_timeline};
 use event_bus::{EventBus, handle_event};
 use global_settings::GlobalEditorSettings;
@@ -186,6 +188,13 @@ async fn open_editor_window(
         // 可能失败、且不需要 cx 的准备工作，放在 cx.new 之前
         let project_root = std::path::absolute(&root)?;
         let timeline = load_active_timeline(&project_root)?;
+        // 技能只供 Claude Code 使用，写入失败不影响打开项目。
+        if let Err(error) = std::env::current_exe()
+            .context("Locating the editor executable")
+            .and_then(|editor_executable| add_claude_skill(&project_root, &editor_executable))
+        {
+            log::error!("Could not add the Claude skill to the project: {error:?}");
+        }
         let editor = cx.new(|cx| Editor::new(project_root, timeline, event_bus, cx));
 
         // 预览需要 Context<Editor> 而且可能失败，所以在实体创建之后设置
