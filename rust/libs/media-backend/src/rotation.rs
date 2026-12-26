@@ -54,16 +54,15 @@ impl Rotation {
             bytes.copy_from_slice(&data[index * 4..index * 4 + 4]);
             *entry = i32::from_ne_bytes(bytes);
         }
-        // SAFETY: matrix contains exactly nine aligned i32 values, alive for this call.
-        let counterclockwise_degrees = unsafe { av_display_rotation_get(matrix.as_ptr()) };
-        let rotation = Self::from_clockwise_degrees(-counterclockwise_degrees)?;
-        // FFmpeg reads a horizontal flip as 180 degrees; rotating would show it upside down.
         let determinant = i64::from(matrix[0]) * i64::from(matrix[4])
             - i64::from(matrix[1]) * i64::from(matrix[3]);
-        if rotation != Self::None && determinant < 0 {
+        // The angle hides a flip: FFmpeg reads a horizontal one as 180 degrees, a vertical one as 0.
+        if determinant < 0 {
             bail!("Mirrored video is not supported: display matrix {matrix:?}");
         }
-        Ok(rotation)
+        // SAFETY: matrix contains exactly nine aligned i32 values, alive for this call.
+        let counterclockwise_degrees = unsafe { av_display_rotation_get(matrix.as_ptr()) };
+        Self::from_clockwise_degrees(-counterclockwise_degrees)
     }
 }
 

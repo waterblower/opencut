@@ -34,7 +34,7 @@ use engine::export::{
     ExportCompletion, ExportControl, ExportOption, export_text_system, export_timeline,
     mix_timeline_audio_mono,
 };
-use engine::media_asset::probe_media_asset;
+use engine::media_asset::probe_media_duration;
 use gpui::prelude::*;
 use gpui::{
     AsyncApp, Bounds, Entity, EventEmitter, MouseMoveEvent, PathPromptOptions, Pixels, WeakEntity,
@@ -215,8 +215,8 @@ pub(crate) async fn handle_event(
                 TranscriptionScope::Clip(range) => {
                     range.end.saturating_sub(range.start).as_secs_f64()
                 }
-                TranscriptionScope::File => match probe_media_asset(&source_path) {
-                    Ok(asset) => asset.duration().unwrap_or(0.0),
+                TranscriptionScope::File => match probe_media_duration(&source_path) {
+                    Ok(duration) => duration,
                     Err(error) => {
                         log::error!("Could not open transcription window: {error:?}");
                         return;

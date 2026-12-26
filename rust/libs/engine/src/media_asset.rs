@@ -21,6 +21,22 @@ pub fn probe_media_asset(path: &Path) -> Result<Asset> {
     }
 }
 
+/// Duration of an audio or video file in seconds. Never inspects the picture, so a video
+/// that cannot be displayed still reports its duration.
+pub fn probe_media_duration(path: &Path) -> Result<f64> {
+    ffmpeg::init().context("could not initialize FFmpeg")?;
+    let input =
+        format::input(path).with_context(|| format!("could not inspect {}", path.display()))?;
+    let stream = input
+        .streams()
+        .best(Type::Audio)
+        .or_else(|| input.streams().best(Type::Video))
+        .with_context(|| format!("{} has no audio or video stream", path.display()))?;
+    let duration = media_duration(&input, &stream);
+    validate_duration(path, duration)?;
+    Ok(duration)
+}
+
 pub fn is_image_path(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
