@@ -25,6 +25,11 @@ pub(crate) enum EditAction {
         clips: Vec<Clip>,
         assets: Vec<Asset>,
     },
+    AddClipsOnNewTrack {
+        track: Track,
+        clips: Vec<Clip>,
+        assets: Vec<Asset>,
+    },
     RemoveClips {
         clip_ids: HashSet<Ulid>,
         close_track_gaps: bool,
@@ -564,6 +569,16 @@ impl TimelineEditExt for TimelineEditingState {
                 data = remove_gaps(self);
             }
             EditAction::AddClips { clips, assets } => {
+                data.assets.extend(assets);
+                validate_clips_placements(&data, &clips)?;
+                data.clips.extend(clips);
+            }
+            EditAction::AddClipsOnNewTrack {
+                track,
+                clips,
+                assets,
+            } => {
+                data.tracks.push(track);
                 data.assets.extend(assets);
                 validate_clips_placements(&data, &clips)?;
                 data.clips.extend(clips);

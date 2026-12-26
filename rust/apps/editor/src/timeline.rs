@@ -7,7 +7,7 @@ use crate::srt::srt_text_clips;
 use crate::timeline_clip::Clip;
 use crate::timeline_document::resolve_asset_path;
 use crate::timeline_interactions::{TimelineInteractionState, TimelineTool};
-use crate::track::TrackKind;
+use crate::track::{Track, TrackKind};
 use ::timeline::MediaKind;
 use ::timeline::TimelineEditingState;
 pub(crate) use ::timeline::{FrameRate, TimelineFrameIndex};
@@ -44,7 +44,7 @@ pub(crate) struct TimelineRuntimeState {
     pub(super) interaction: TimelineInteractionState,
     pub(super) undo_stack: Vec<TimelineEditingState>,
     pub(super) redo_stack: Vec<TimelineEditingState>,
-    pub(super) preview_drop_asset: Option<PreviewDropAsset>,
+    pub(super) preview_drop_asset: Option<DropPreview>,
     pub(crate) offline_asset_ids: HashSet<Ulid>,
 }
 
@@ -76,6 +76,32 @@ impl TimelinePlayerExt for TimelinePlayer {
                 timeline.playhead()
             ))?;
         Ok(player)
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum DropPreview {
+    ExistingTrack(PreviewDropAsset),
+    NewTrack {
+        track: Track, // 尚未加入 timeline；落下时才加入。
+        preview: PreviewDropAsset,
+    },
+}
+
+// Public APIs only
+impl DropPreview {
+    pub(super) fn validate_placement(&self, timeline: &TimelineEditingState) -> Result<()> {
+        match self {
+            Self::ExistingTrack(preview) => preview.validate_placement(timeline),
+            Self::NewTrack { track, preview } => {
+                // 新轨道上没有已有片段，只需要 settings 和该轨道，不必复制整个 timeline。
+                preview.validate_placement(&TimelineEditingState {
+                    settings: timeline.settings.clone(),
+                    tracks: vec![track.clone()],
+                    ..TimelineEditingState::default()
+                })
+            }
+        }
     }
 }
 

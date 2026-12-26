@@ -423,39 +423,12 @@ impl Editor {
     }
 
     pub(super) fn add_track(&mut self, kind: TrackKind) -> Result<()> {
-        let Some(timeline) = self.timeline.as_ref() else {
+        let Some(timeline) = self.timeline.as_mut() else {
             eprintln!("Create or select a timeline before adding tracks.");
             return Ok(());
         };
-        let number = timeline
-            .editing_state
-            .tracks
-            .iter()
-            .filter(|track| track.kind == kind)
-            .count()
-            + 1;
-        let prefix = match kind {
-            TrackKind::Video => "Video",
-            TrackKind::Audio => "Audio",
-            TrackKind::Text => "Text",
-        };
-        let id = Ulid::generate();
-        let Some(timeline) = self.timeline.as_mut() else {
-            return Ok(());
-        };
-        edit_timeline(
-            timeline,
-            EditAction::AddTrack {
-                track: Track {
-                    id,
-                    name: format!("{prefix} {number}"),
-                    kind,
-                    locked: false,
-                    muted: false,
-                    visible: true,
-                },
-            },
-        )?;
+        let track = new_track(&timeline.editing_state.tracks, kind);
+        edit_timeline(timeline, EditAction::AddTrack { track })?;
         timeline.save()
     }
 
@@ -513,6 +486,27 @@ impl Editor {
             return;
         };
         timeline.track_magnet_enabled = !timeline.track_magnet_enabled;
+    }
+}
+
+pub(super) fn new_track(existing_tracks: &[Track], kind: TrackKind) -> Track {
+    let number = existing_tracks
+        .iter()
+        .filter(|track| track.kind == kind)
+        .count()
+        + 1;
+    let prefix = match kind {
+        TrackKind::Video => "Video",
+        TrackKind::Audio => "Audio",
+        TrackKind::Text => "Text",
+    };
+    Track {
+        id: Ulid::generate(),
+        name: format!("{prefix} {number}"),
+        kind,
+        locked: false,
+        muted: false,
+        visible: true,
     }
 }
 

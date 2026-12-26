@@ -1,7 +1,7 @@
 use crate::clip_placement::validate_clip_placement;
 use crate::dialog_missing_media::missing_media_dialog;
 use crate::edit_action::{EditAction, edit_timeline};
-use crate::editing::validate_clips_placements;
+use crate::editing::new_track;
 use crate::editor::Editor;
 use crate::explorer_drag::AssetBeingDragged;
 use crate::explorer_file_entry::select_preview_file;
@@ -20,10 +20,10 @@ use crate::property_panel_text::text_clip_panel;
 use crate::property_panel_video_clip::video_clip_panel;
 use crate::property_panel_video_file::VideoFilePanel;
 use crate::srt::{srt_text_clips, text_track_to_srt};
-use crate::timeline::{PreviewDropAsset, TimelineFrameIndex, TimelineRuntimeState};
+use crate::timeline::{DropPreview, PreviewDropAsset, TimelineFrameIndex, TimelineRuntimeState};
 use crate::timeline_clip::{AudioClipProperties, Clip, VideoClip, VideoClipProperties};
 use crate::timeline_document::{relative_asset_path, resolve_asset_path};
-use crate::track::TrackKind;
+use crate::track::{Track, TrackKind};
 use crate::transcription_window;
 use crate::transcription_window::{TranscriptionScope, TranscriptionStage, TranscriptionWindow};
 use crate::ui_components::{HorizontalSplitState, VerticalSplitState};
@@ -743,10 +743,6 @@ async fn handle_app_event(
                         let Ok(target_track_index) = usize::try_from(track_index) else {
                             return (None, None);
                         };
-                        let Some(track) = timeline.editing_state.tracks.get(target_track_index)
-                        else {
-                            return (None, None);
-                        };
                         let local_x = f32::from(pointer.x) - f32::from(event.bounds.left());
                         let raw_start = timeline.editing_state.nearest_time(
                             ((local_x - TIMELINE_PADDING) / timeline.pixels_per_second).max(0.0)
@@ -774,18 +770,47 @@ async fn handle_app_event(
                             }
                             AssetBeingDragged::None => return (None, None),
                         };
-                        let preview = PreviewDropAsset {
-                            track_id: track.id,
-                            start_time,
-                            asset: editor.active_asset_drag.clone(),
-                        };
-                        let valid_snap_guide =
-                            if preview.validate_placement(&timeline.editing_state).is_ok() {
-                                snap_guide
-                            } else {
-                                None
+                        let drop_preview =
+                            match timeline.editing_state.tracks.get(target_track_index) {
+                                Some(track) => DropPreview::ExistingTrack(PreviewDropAsset {
+                                    track_id: track.id,
+                                    start_time,
+                                    asset: editor.active_asset_drag.clone(),
+                                }),
+                                None => {
+                                    // 指针在所有轨道下方：落下时新建轨道。
+                                    let track_kind = match &editor.active_asset_drag {
+                                        AssetBeingDragged::Media(asset) => {
+                                            match asset.metadata.kind() {
+                                                MediaKind::Video => TrackKind::Video,
+                                                MediaKind::Audio => TrackKind::Audio,
+                                                MediaKind::Image => return (None, None),
+                                            }
+                                        }
+                                        AssetBeingDragged::Srt(_) => TrackKind::Text,
+                                        AssetBeingDragged::None => return (None, None),
+                                    };
+                                    let track =
+                                        new_track(&timeline.editing_state.tracks, track_kind);
+                                    DropPreview::NewTrack {
+                                        preview: PreviewDropAsset {
+                                            track_id: track.id,
+                                            start_time,
+                                            asset: editor.active_asset_drag.clone(),
+                                        },
+                                        track,
+                                    }
+                                }
                             };
-                        (Some(preview), valid_snap_guide)
+                        let valid_snap_guide = if drop_preview
+                            .validate_placement(&timeline.editing_state)
+                            .is_ok()
+                        {
+                            snap_guide
+                        } else {
+                            None
+                        };
+                        (Some(drop_preview), valid_snap_guide)
                     })(timeline);
 
                 timeline.preview_drop_asset = new_preview_drop_asset;
@@ -801,13 +826,25 @@ async fn handle_app_event(
                     return Ok(());
                 };
                 timeline.interaction.snap_guide = None;
-                let Some(preview) = timeline.preview_drop_asset.take() else {
+                let Some(drop_preview) = timeline.preview_drop_asset.take() else {
                     return Ok(());
                 };
 
-                if preview.validate_placement(&timeline.editing_state).is_err() {
+                if drop_preview
+                    .validate_placement(&timeline.editing_state)
+                    .is_err()
+                {
                     return Ok(());
                 }
+
+                let (placement_track, preview) = match drop_preview {
+                    DropPreview::ExistingTrack(preview) => {
+                        (PlacementTrack::Existing(preview.track_id), preview)
+                    }
+                    DropPreview::NewTrack { track, preview } => {
+                        (PlacementTrack::New(track), preview)
+                    }
+                };
 
                 match preview.asset {
                     AssetBeingDragged::Srt(srt) => {
@@ -818,16 +855,12 @@ async fn handle_app_event(
                             clip.timeline_start += preview.start_time;
                         }
                         let clips = text_clips.into_iter().map(Clip::Text).collect::<Vec<_>>();
-                        validate_clips_placements(&timeline.editing_state, &clips)?;
 
                         let selected_clip_ids = clips.iter().map(Clip::id).collect::<HashSet<_>>();
                         let selected_clip_id = clips.first().map(Clip::id);
                         let should_save = edit_timeline(
                             timeline,
-                            EditAction::AddClips {
-                                clips,
-                                assets: Vec::new(),
-                            },
+                            add_clips_action(placement_track, clips, Vec::new()),
                         )?;
                         timeline.interaction.selected_clip_ids = selected_clip_ids;
                         timeline.interaction.selected_clip_id = selected_clip_id;
@@ -853,7 +886,7 @@ async fn handle_app_event(
                         }
                         editor.place_explorer_asset(
                             asset.absolute_path.clone(),
-                            preview.track_id,
+                            placement_track,
                             preview.start_time,
                             asset.metadata,
                             cx,
@@ -946,12 +979,17 @@ pub(crate) struct AssetDragMoveEvent {
 
 impl EventEmitter<AppEvent> for EventBus {}
 
+enum PlacementTrack {
+    Existing(Ulid),
+    New(Track),
+}
+
 // Private APIs only
 impl Editor {
     fn place_explorer_asset(
         &mut self,
         media_path: PathBuf,
-        track_id: Ulid,
+        placement_track: PlacementTrack,
         start: TimelineFrameIndex,
         mut asset: Asset,
         cx: &mut Context<Self>,
@@ -963,20 +1001,24 @@ impl Editor {
             .editing_state
             .nearest_time(asset.duration().unwrap_or(0.0))
             .max(TimelineFrameIndex::ONE_FRAME);
-        let track_kind = timeline
-            .editing_state
-            .tracks
-            .iter()
-            .find(|track| track.id == track_id)
-            .map(|track| track.kind);
-        validate_clip_placement(
-            &timeline.editing_state,
-            track_id,
-            asset.kind(),
-            duration,
-            start,
-            &HashSet::new(),
-        )?;
+        let (track_id, track_kind) = match &placement_track {
+            PlacementTrack::Existing(track_id) => {
+                validate_clip_placement(
+                    &timeline.editing_state,
+                    *track_id,
+                    asset.kind(),
+                    duration,
+                    start,
+                    &HashSet::new(),
+                )?;
+                let track = timeline
+                    .editing_state
+                    .track(*track_id)
+                    .context("The drop target track no longer exists")?;
+                (track.id, track.kind)
+            }
+            PlacementTrack::New(track) => (track.id, track.kind),
+        };
 
         let Some(timeline) = self.timeline.as_mut() else {
             return Ok(());
@@ -1002,7 +1044,7 @@ impl Editor {
         };
         let clip_id = Ulid::generate();
         let media_clip = match track_kind {
-            Some(TrackKind::Video) => Clip::Video(VideoClip::new(
+            TrackKind::Video => Clip::Video(VideoClip::new(
                 clip_id,
                 track_id,
                 asset_id,
@@ -1012,7 +1054,7 @@ impl Editor {
                 VideoClipProperties::default(),
                 AudioClipProperties::default(),
             )),
-            Some(TrackKind::Audio) => Clip::Audio(timeline::AudioClip::new(
+            TrackKind::Audio => Clip::Audio(timeline::AudioClip::new(
                 clip_id,
                 track_id,
                 asset_id,
@@ -1021,15 +1063,12 @@ impl Editor {
                 duration,
                 AudioClipProperties::default(),
             )),
-            _ => bail!("the drop target is not a media track"),
+            TrackKind::Text => bail!("the drop target is not a media track"),
         };
 
         let should_save = edit_timeline(
             timeline,
-            EditAction::AddClips {
-                clips: vec![media_clip],
-                assets,
-            },
+            add_clips_action(placement_track, vec![media_clip], assets),
         )?;
 
         self.explorer.selected_file = media_path
@@ -1055,6 +1094,21 @@ impl Editor {
 
         self.schedule_active_timeline_waveforms(cx);
         Ok(())
+    }
+}
+
+fn add_clips_action(
+    placement_track: PlacementTrack,
+    clips: Vec<Clip>,
+    assets: Vec<Asset>,
+) -> EditAction {
+    match placement_track {
+        PlacementTrack::Existing(_) => EditAction::AddClips { clips, assets },
+        PlacementTrack::New(track) => EditAction::AddClipsOnNewTrack {
+            track,
+            clips,
+            assets,
+        },
     }
 }
 

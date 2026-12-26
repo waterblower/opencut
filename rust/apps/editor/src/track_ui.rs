@@ -8,7 +8,7 @@ use crate::srt::srt_text_clips;
 use crate::theme::{
     ACCENT, BORDER, CLIP_BLUE, CLIP_OFFLINE, ERROR, MUTED, SURFACE, SURFACE_HOVER, TEXT,
 };
-use crate::timeline::{PreviewDropAsset, TimelineFrameIndex};
+use crate::timeline::{DropPreview, TimelineFrameIndex};
 use crate::timeline_clip::{Clip, text_clip_component};
 use crate::timeline_document::resolve_asset_path;
 use crate::timeline_interactions::TimelineTool;
@@ -340,11 +340,18 @@ impl Editor {
                 })
                 .unwrap_or_default();
         let drop_preview = (|| {
-            let preview = timeline.preview_drop_asset.as_ref()?;
+            let drop_preview = timeline.preview_drop_asset.as_ref()?;
+            let DropPreview::ExistingTrack(preview) = drop_preview else {
+                return None;
+            };
             if preview.track_id != track.id {
                 return None;
             }
-            preview_drop_asset(preview, &timeline.editing_state, timeline.pixels_per_second)
+            preview_drop_asset(
+                drop_preview,
+                &timeline.editing_state,
+                timeline.pixels_per_second,
+            )
         })();
 
         div()
@@ -605,6 +612,70 @@ impl Editor {
     }
 }
 
+pub(crate) fn preview_drop_asset(
+    drop_preview: &DropPreview,
+    timeline: &TimelineEditingState,
+    pixels_per_second: f32,
+) -> Option<gpui::AnyElement> {
+    let preview = match drop_preview {
+        DropPreview::ExistingTrack(preview) | DropPreview::NewTrack { preview, .. } => preview,
+    };
+    let invalid_reason = match drop_preview.validate_placement(timeline) {
+        Ok(()) => None,
+        Err(error) => Some(error.to_string()),
+    };
+    match &preview.asset {
+        AssetBeingDragged::None => None,
+        AssetBeingDragged::Srt(srt) => {
+            let clips = srt_text_clips(&srt.srt, timeline.settings.frame_rate);
+            let previews = clips
+                .into_iter()
+                .enumerate()
+                .map(|(index, clip)| {
+                    let left = TIMELINE_PADDING
+                        + timeline.seconds(clip.timeline_start + preview.start_time) as f32
+                            * pixels_per_second;
+                    let width = (timeline.seconds(clip.frame_length(timeline.settings.frame_rate))
+                        as f32
+                        * pixels_per_second)
+                        .max(1.0);
+                    clip_placement_preview_view(
+                        ("srt-placement", index),
+                        SharedString::from(clip.properties.text),
+                        PlacementKind::Text,
+                        left,
+                        width,
+                        invalid_reason.as_deref(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            Some(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .children(previews)
+                    .into_any_element(),
+            )
+        }
+        AssetBeingDragged::Media(asset) => {
+            let left =
+                TIMELINE_PADDING + timeline.seconds(preview.start_time) as f32 * pixels_per_second;
+            let duration = timeline
+                .nearest_time(asset.metadata.duration().unwrap_or(0.0))
+                .max(TimelineFrameIndex::ONE_FRAME);
+            let width = (timeline.seconds(duration) as f32 * pixels_per_second).max(1.0);
+            Some(clip_placement_preview_view(
+                "asset-placement",
+                asset.name(),
+                PlacementKind::Media(asset.metadata.kind()),
+                left,
+                width,
+                invalid_reason.as_deref(),
+            ))
+        }
+    }
+}
+
 fn offline_clip_content_view(name: String) -> gpui::Div {
     div()
         .absolute()
@@ -832,67 +903,6 @@ fn track_kind_label(kind: TrackKind) -> &'static str {
         TrackKind::Video => "V",
         TrackKind::Audio => "A",
         TrackKind::Text => "T",
-    }
-}
-
-fn preview_drop_asset(
-    preview: &PreviewDropAsset,
-    timeline: &TimelineEditingState,
-    pixels_per_second: f32,
-) -> Option<gpui::AnyElement> {
-    let invalid_reason = match preview.validate_placement(timeline) {
-        Ok(()) => None,
-        Err(error) => Some(error.to_string()),
-    };
-    match &preview.asset {
-        AssetBeingDragged::None => None,
-        AssetBeingDragged::Srt(srt) => {
-            let clips = srt_text_clips(&srt.srt, timeline.settings.frame_rate);
-            let previews = clips
-                .into_iter()
-                .enumerate()
-                .map(|(index, clip)| {
-                    let left = TIMELINE_PADDING
-                        + timeline.seconds(clip.timeline_start + preview.start_time) as f32
-                            * pixels_per_second;
-                    let width = (timeline.seconds(clip.frame_length(timeline.settings.frame_rate))
-                        as f32
-                        * pixels_per_second)
-                        .max(1.0);
-                    clip_placement_preview_view(
-                        ("srt-placement", index),
-                        SharedString::from(clip.properties.text),
-                        PlacementKind::Text,
-                        left,
-                        width,
-                        invalid_reason.as_deref(),
-                    )
-                })
-                .collect::<Vec<_>>();
-            Some(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .children(previews)
-                    .into_any_element(),
-            )
-        }
-        AssetBeingDragged::Media(asset) => {
-            let left =
-                TIMELINE_PADDING + timeline.seconds(preview.start_time) as f32 * pixels_per_second;
-            let duration = timeline
-                .nearest_time(asset.metadata.duration().unwrap_or(0.0))
-                .max(TimelineFrameIndex::ONE_FRAME);
-            let width = (timeline.seconds(duration) as f32 * pixels_per_second).max(1.0);
-            Some(clip_placement_preview_view(
-                "asset-placement",
-                asset.name(),
-                PlacementKind::Media(asset.metadata.kind()),
-                left,
-                width,
-                invalid_reason.as_deref(),
-            ))
-        }
     }
 }
 

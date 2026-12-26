@@ -11,9 +11,10 @@ use crate::layout::{
 use crate::preview::PreviewTarget;
 use crate::theme::{ACCENT, BORDER, ERROR, MUTED, SURFACE, SURFACE_HOVER, TEXT};
 use crate::time_format::format_time;
-use crate::timeline::TimelineFrameIndex;
+use crate::timeline::{DropPreview, TimelineFrameIndex};
 use crate::timeline_interactions::{MarqueeSelection, TimelineTool};
 use crate::track::TrackKind;
+use crate::track_ui::preview_drop_asset;
 use gpui::prelude::*;
 use gpui::{
     CursorStyle, DragMoveEvent, Empty, MouseButton, MouseDownEvent, MouseUpEvent, Window, div, px,
@@ -154,6 +155,19 @@ impl Editor {
             .enumerate()
             .map(|(index, track)| self.track_row(index, track, timeline_width, cx))
             .collect::<Vec<_>>();
+        let new_track_drop_preview =
+            match &timeline.preview_drop_asset {
+                Some(drop_preview @ DropPreview::NewTrack { .. }) => {
+                    Some(div().relative().w_full().h(px(TRACK_HEIGHT)).children(
+                        preview_drop_asset(
+                            drop_preview,
+                            &timeline.editing_state,
+                            timeline.pixels_per_second,
+                        ),
+                    ))
+                }
+                Some(DropPreview::ExistingTrack(_)) | None => None,
+            };
         let tracks = div()
             .id("timeline-tracks-vertical-scroll")
             .flex_1()
@@ -246,6 +260,7 @@ impl Editor {
                                     )
                                     .child(div().h(px(RULER_HEIGHT)).flex_shrink_0())
                                     .children(track_rows)
+                                    .children(new_track_drop_preview)
                                     .child(self.timeline_playhead(cx))
                                     .when_some(timeline.interaction.snap_guide, |this, guide| {
                                         let guide_left = TIMELINE_PADDING
