@@ -5,6 +5,7 @@
 mod audio;
 mod audio_backend;
 mod media_info;
+mod rotation;
 mod time;
 mod video;
 mod video_backend;
@@ -14,6 +15,7 @@ mod videotoolbox;
 pub use audio::{AudioDecoder, AudioSamples, PcmFormat};
 pub use audio_backend::AudioBackend;
 pub use media_info::MediaInfo;
+pub use rotation::Rotation;
 pub use time::MediaTime;
 pub use video::{VideoDecoder, VideoFrame};
 pub use video_backend::VideoBackend;

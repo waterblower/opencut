@@ -1,4 +1,4 @@
-use crate::time::timestamp_microseconds;
+use crate::{Rotation, time::timestamp_microseconds};
 use anyhow::{Context, Error, Result, bail};
 use ffmpeg_next::{ffi::AV_NOPTS_VALUE, format::context::Input, media::Type};
 use std::{path::Path, time::Duration};
@@ -16,7 +16,7 @@ pub struct MediaInfo {
 #[derive(Clone, Debug)]
 pub struct VideoInfo {
     pub stream_index: usize,
-    pub width: u32,
+    pub width: u32, // 旋转后的显示尺寸，不是编码尺寸。
     pub height: u32,
     pub average_frame_interval: Option<Duration>,
 }
@@ -72,10 +72,12 @@ impl MediaInfo {
         };
         let video_parameters = video.parameters();
         // SAFETY: the parameters and input remain alive; only scalar fields escape.
-        let (width, height) = unsafe {
+        let (coded_width, coded_height) = unsafe {
             let parameters = &*video_parameters.as_ptr();
             (parameters.width, parameters.height)
         };
+        let (width, height) =
+            Rotation::from_stream(&video)?.displayed_size(coded_width, coded_height);
         let video = VideoInfo {
             stream_index: video.index(),
             width: u32::try_from(width).context("invalid video width")?,

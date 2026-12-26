@@ -1,9 +1,8 @@
-use crate::{MediaTime, time::timestamp_microseconds};
+use crate::{MediaTime, Rotation, time::timestamp_microseconds};
 use anyhow::{Context, Result, bail};
 use ffmpeg_next::{
-    Discard, Error as FfmpegError, Packet, Rational, ffi::av_display_rotation_get,
-    format::context::Input, media::Type as MediaType, packet::side_data::Type as PacketSideData,
-    util::color,
+    Discard, Error as FfmpegError, Packet, Rational, format::context::Input,
+    media::Type as MediaType, util::color,
 };
 #[cfg(not(target_os = "macos"))]
 use ffmpeg_next::{
@@ -34,8 +33,7 @@ pub struct VideoFrame {
     pub duration: Option<Duration>,
     /// YUV-to-RGB matrix the picture was encoded with.
     pub color_space: color::Space,
-    /// Counterclockwise display rotation, in degrees.
-    pub rotation_degrees: f64,
+    pub rotation: Rotation,
 }
 
 /// Open, use, and drop on one execution lane. No scheduler or current UI frame.
@@ -45,7 +43,7 @@ pub struct VideoDecoder {
     stream_index: usize,
     time_base: Rational,
     origin_microseconds: i64,
-    stream_rotation: f64,
+    stream_rotation: Rotation,
     drain: DrainState,
     /// At most two frames: the next selected frame and any decoded successor.
     lookahead: VecDeque<VideoFrame>,
@@ -75,21 +73,7 @@ impl VideoDecoder {
         }
         let time_base = stream.time_base();
         timestamp_microseconds(0, time_base)?;
-        let mut stream_rotation = 0.0;
-        if let Some(value) = stream.metadata().get("rotate") {
-            stream_rotation = value
-                .parse::<f64>()
-                .context("reading video rotation metadata")?;
-            if !stream_rotation.is_finite() {
-                bail!("non-finite video rotation metadata");
-            }
-        }
-        for side_data in stream.side_data() {
-            if side_data.kind() == PacketSideData::DisplayMatrix {
-                stream_rotation = display_rotation(side_data.data())?;
-                break;
-            }
-        }
+        let stream_rotation = Rotation::from_stream(&stream)?;
         #[cfg(target_os = "macos")]
         let decoder = DecoderType::VideoToolbox(VideoToolboxDecoder::open(
             // SAFETY: the parameters belong to the open stream and outlive the call.
@@ -487,7 +471,7 @@ fn describe_frame(
     native: Video,
     time_base: Rational,
     origin: i64,
-    stream_rotation: f64,
+    stream_rotation: Rotation,
 ) -> Result<VideoFrame> {
     let Some(timestamp) = native.timestamp().or(native.pts()) else {
         bail!("decoded video frame has no presentation timestamp");
@@ -502,15 +486,15 @@ fn describe_frame(
     } else {
         None
     };
-    let rotation_degrees = match native.side_data(FrameSideData::DisplayMatrix) {
-        Some(data) => display_rotation(data.data())?,
+    let rotation = match native.side_data(FrameSideData::DisplayMatrix) {
+        Some(data) => Rotation::from_display_matrix(data.data())?,
         None => stream_rotation,
     };
     Ok(VideoFrame {
         timestamp: MediaTime(timestamp),
         duration,
         color_space: native.color_space(),
-        rotation_degrees,
+        rotation,
         native,
     })
 }
@@ -522,7 +506,7 @@ fn describe_picture(
     picture: DecodedPicture,
     time_base: Rational,
     origin: i64,
-    stream_rotation: f64,
+    stream_rotation: Rotation,
 ) -> Result<VideoFrame> {
     let timestamp = timestamp_microseconds(picture.pts, time_base)?
         .checked_sub(origin)
@@ -538,25 +522,6 @@ fn describe_picture(
         timestamp: MediaTime(timestamp),
         duration,
         color_space: picture.color_space,
-        rotation_degrees: stream_rotation,
+        rotation: stream_rotation,
     })
-}
-
-fn display_rotation(data: &[u8]) -> Result<f64> {
-    if data.len() < 36 {
-        bail!("video display matrix is truncated");
-    }
-    // Copy to aligned storage instead of casting an arbitrary byte slice.
-    let mut matrix = [0_i32; 9];
-    for (index, entry) in matrix.iter_mut().enumerate() {
-        let mut bytes = [0_u8; 4];
-        bytes.copy_from_slice(&data[index * 4..index * 4 + 4]);
-        *entry = i32::from_ne_bytes(bytes);
-    }
-    // SAFETY: matrix contains exactly nine aligned i32 values, alive for this call.
-    let rotation = unsafe { av_display_rotation_get(matrix.as_ptr()) };
-    if !rotation.is_finite() {
-        bail!("video display matrix has no valid rotation");
-    }
-    Ok(rotation)
 }

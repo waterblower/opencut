@@ -1,6 +1,7 @@
 use crate::image::load_image;
 use anyhow::{Context as _, Result, anyhow, bail};
 use ffmpeg_next as ffmpeg;
+use media_backend::Rotation;
 use serde::Serialize;
 use std::path::Path;
 use timeline::Asset;
@@ -22,11 +23,13 @@ struct Stream {
     codec: String,
     codec_tag: String,
     bitrate: Option<u64>,
+    /// Displayed size, with `rotation` already applied.
     width: u32,
     height: u32,
     fps: Option<[i32; 2]>,
     sample_rate: u32,
     channels: u16,
+    /// Clockwise display rotation in degrees: 0, 90, 180 or 270.
     rotation: f64,
 }
 
@@ -126,27 +129,14 @@ pub fn probe(path: &Path) -> Result<Probe> {
                     line!()
                 ))?;
                 item.kind = "video".into();
-                item.width = decoder.width();
-                item.height = decoder.height();
+                let rotation = Rotation::from_stream(&stream)
+                    .context(format!("could not inspect {}", path.display()))?;
+                (item.width, item.height) =
+                    rotation.displayed_size(decoder.width(), decoder.height());
+                item.rotation = f64::from(rotation as u32 * 90);
                 let rate = stream.avg_frame_rate();
                 if rate.denominator() > 0 {
                     item.fps = Some([rate.numerator(), rate.denominator()]);
-                }
-                if let Some(rotation) = stream.metadata().get("rotate") {
-                    item.rotation = rotation.parse().unwrap_or(0.0);
-                }
-                for side in stream.side_data() {
-                    if side.kind() == ffmpeg::codec::packet::side_data::Type::DisplayMatrix
-                        && side.data().len() >= 36
-                    {
-                        let mut matrix = [0_i32; 9];
-                        for (i, chunk) in side.data()[..36].chunks_exact(4).enumerate() {
-                            matrix[i] =
-                                i32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
-                        }
-                        item.rotation =
-                            -unsafe { ffmpeg::ffi::av_display_rotation_get(matrix.as_ptr()) };
-                    }
                 }
                 if video_index.is_none() {
                     video_index = Some(stream.index());
