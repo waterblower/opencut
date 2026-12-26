@@ -7,6 +7,7 @@ use crate::layout::{
     MIN_MEDIA_PANEL_WIDTH, MIN_PREVIEW_WIDTH, MIN_PROPERTY_PANEL_WIDTH, MIN_TIMELINE_HEIGHT,
     MIN_UPPER_WORKSPACE_HEIGHT, TOPBAR_HEIGHT,
 };
+use crate::preview::PreviewFullscreen;
 use crate::project_picker;
 use crate::property_panel::property_panel_view;
 use crate::settings::settings_modal_view;
@@ -34,7 +35,7 @@ impl Render for Editor {
             .read(cx)
             .heights(workspace_height, WORKSPACE_SPLIT_CONSTRAINTS);
 
-        if self.preview.fullscreen {
+        if !matches!(self.preview.fullscreen, PreviewFullscreen::Off) {
             return div()
                 .id("editor-fullscreen-preview")
                 .key_context(EDITOR_KEY_CONTEXT)

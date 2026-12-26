@@ -2,6 +2,7 @@ use crate::edit_action::EditAction;
 use crate::editing::ClipClipboard;
 use crate::editor::Editor;
 use crate::event_bus::AppEvent;
+use crate::preview::PreviewFullscreen;
 use crate::preview_events::PreviewEvent;
 use crate::timeline_interactions::TimelineTool;
 use crate::ui_components;
@@ -388,23 +389,43 @@ impl Editor {
     pub(crate) fn action_toggle_fullscreen(
         &mut self,
         _: &ToggleFullscreen,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.preview.fullscreen = !self.preview.fullscreen;
-        cx.notify();
+        match self.preview.fullscreen {
+            PreviewFullscreen::Off if window.is_fullscreen() => {
+                self.preview.fullscreen = PreviewFullscreen::On {
+                    restore_window: false,
+                };
+                cx.notify();
+            }
+            PreviewFullscreen::Off => {
+                window.toggle_fullscreen();
+                self.preview.fullscreen = PreviewFullscreen::Entering;
+                cx.notify();
+            }
+            PreviewFullscreen::Entering | PreviewFullscreen::On { .. } => {
+                self.action_exit_fullscreen(&ExitFullscreen, window, cx);
+            }
+        }
     }
 
     pub(crate) fn action_exit_fullscreen(
         &mut self,
         _: &ExitFullscreen,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.preview.fullscreen {
-            self.preview.fullscreen = false;
-            cx.notify();
+        let restore_window = match self.preview.fullscreen {
+            PreviewFullscreen::Off => return,
+            PreviewFullscreen::Entering => true,
+            PreviewFullscreen::On { restore_window } => restore_window,
+        };
+        if restore_window && window.is_fullscreen() {
+            window.toggle_fullscreen();
         }
+        self.preview.fullscreen = PreviewFullscreen::Off;
+        cx.notify();
     }
 
     pub(crate) fn action_toggle_inspector(

@@ -48,6 +48,7 @@ impl Editor {
                 let task = player.update(cx, |player, cx| player.start(cx));
                 PreviewTarget::VideoFile {
                     _task: task,
+                    _subscription: cx.observe(&player, |_, _, cx| cx.notify()),
                     path: relative_path.clone(),
                     player,
                 }

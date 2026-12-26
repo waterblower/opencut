@@ -18,15 +18,17 @@ pub const TIMELINE_CONTROLS_HEIGHT: f32 = 1.0 + PROGRESS_BAR_HEIGHT + PLAYBACK_R
 impl Render for TimelinePlayer {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let picture = timeline_backend_picture(cx.entity());
-        self.render_with_picture(picture, cx)
+        self.render_with_picture(picture, None, cx)
     }
 }
 
 impl TimelinePlayer {
     /// Uses the caller's picture while retaining the player's playback controls.
+    /// `fullscreen_button` ends the playback row.
     pub fn render_with_picture(
         &mut self,
         picture: AnyElement,
+        fullscreen_button: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let seek_bounds = Rc::new(Cell::new(Bounds::default()));
@@ -101,6 +103,7 @@ impl TimelinePlayer {
                         position,
                         duration,
                         self.title.clone(),
+                        fullscreen_button,
                     )),
             )
             .into_any_element()

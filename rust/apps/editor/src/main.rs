@@ -209,6 +209,10 @@ async fn open_editor_window(
             },
             move |window, cx| {
                 editor.read(cx).focus_handle.clone().focus(window, cx);
+                editor.update(cx, |_, cx| {
+                    cx.observe_window_bounds(window, Editor::sync_preview_fullscreen)
+                        .detach();
+                });
                 editor
             },
         ))
