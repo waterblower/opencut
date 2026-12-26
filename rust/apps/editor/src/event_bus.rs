@@ -1112,7 +1112,7 @@ fn add_clips_action(
     }
 }
 
-fn handle_app_event_edit(
+pub(crate) fn handle_app_event_edit(
     editor: &Entity<Editor>,
     edit_action: EditAction,
     cx: &mut AsyncApp,
@@ -1134,6 +1134,7 @@ fn handle_app_event_edit(
             }
         }
         let track_lock_changed = matches!(edit_action, EditAction::ToggleTrackLock { .. });
+        let loaded_from_disk = matches!(edit_action, EditAction::LoadExternalEdit { .. });
         let mute_change = match &edit_action {
             EditAction::SetClipMuted { clip_id, muted } => Some((*clip_id, *muted)),
             _ => None,
@@ -1141,6 +1142,8 @@ fn handle_app_event_edit(
         let should_save = edit_timeline(timeline, edit_action)?;
         if should_save {
             timeline.save()?;
+        }
+        if should_save || loaded_from_disk {
             // 预览播放器持有编辑前的快照；编辑提交后按新状态重建。
             // 有 offline clip 时 preview 是 None；relink 之后要重建回 timeline。
             match editor.preview.target {
