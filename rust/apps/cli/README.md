@@ -46,7 +46,7 @@ cargo cli export /project/timelines/episode.json -o episode.mp4 --project-root /
 Exports the complete timeline synchronously to MP4 with H.264 video and stereo
 AAC audio, using the timeline's dimensions, frame rate, and audio sample rate.
 `--project-root` overrides the timeline directory when resolving relative asset
-paths. `--bitrate` is in kbps (1 kbps = 1,000 bits per second) and defaults to 8,000.
+paths. `--bitrate` is in kbps (1 kbps = 1,000 bits per second) and defaults to 2,000.
 macOS renders with Metal and encodes with VideoToolbox. Windows renders with
 DirectX in a window that is never shown and encodes with the vendored FFmpeg's
 software `libx264`. Existing output files
