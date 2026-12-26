@@ -93,15 +93,13 @@ pub fn generate_waveform(source: &Path) -> Result<WaveformData> {
     let mut decoder = codec::context::Context::from_parameters(stream.parameters())
         .and_then(|context| context.decoder().audio())
         .map_err(|error| anyhow!("could not create audio decoder: {error}"))?;
-    let input_layout = if decoder.channel_layout().is_empty() {
-        ChannelLayout::default(i32::from(decoder.channels()))
-    } else {
-        decoder.channel_layout()
-    };
+    if decoder.channel_layout().is_empty() {
+        decoder.set_channel_layout(ChannelLayout::default(i32::from(decoder.channels()))); // 解码出的帧沿用解码器的布局，必须与重采样器一致。
+    }
     let sample_rate = decoder.rate().max(1);
     let mut resampler = ResamplingContext::get(
         decoder.format(),
-        input_layout,
+        decoder.channel_layout(),
         sample_rate,
         Sample::F32(SampleType::Packed),
         ChannelLayout::MONO,
