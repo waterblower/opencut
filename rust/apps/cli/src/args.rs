@@ -58,7 +58,7 @@ pub(crate) struct ExportArgs {
     #[arg(long)]
     pub(crate) project_root: Option<PathBuf>,
     /// H.264 target bitrate in kbps (1 kbps = 1,000 bits per second).
-    #[arg(long, short, default_value_t = 8_000, value_parser = clap::value_parser!(u64).range(1..=i64::MAX as u64 / 1_000))]
+    #[arg(long, short, default_value_t = 2_000, value_parser = clap::value_parser!(u64).range(1..=i64::MAX as u64 / 1_000))]
     pub(crate) bitrate: u64,
     /// Replace an existing output file; source media is never replaced.
     #[arg(long)]
