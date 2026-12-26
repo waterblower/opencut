@@ -4,6 +4,7 @@ import type { Child, Markup } from "@design/jsx/jsx-runtime";
 
 const REVEAL: ContextMenuItem = { label: "Reveal in Finder", shortcut: "⌥⌘R" };
 const OPEN: ContextMenuItem = { label: "Open in Default App", shortcut: "⌃⇧↵" };
+const OPEN_IN_CLAUDE_CODE: ContextMenuItem = { label: "Open in Claude Code" };
 const COPY_PATH: ContextMenuItem = { label: "Copy Path" };
 const RENAME: ContextMenuItem = { label: "Rename" };
 const TRASH: ContextMenuItem = { label: "Move to Trash", destructive: true };
@@ -46,7 +47,7 @@ export default function ContextMenusPage(): Markup {
             width={267}
             title="Project root"
             caption="Right-click the project name in the explorer"
-            items={[{ label: "Create New Timeline" }, REVEAL, OPEN, COPY_PATH]}
+            items={[{ label: "Create New Timeline" }, REVEAL, OPEN, OPEN_IN_CLAUDE_CODE, COPY_PATH]}
           />
         </Row>
       </Section>

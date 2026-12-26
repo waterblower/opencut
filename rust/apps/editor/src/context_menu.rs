@@ -14,6 +14,7 @@ use ::timeline::TimelineEditingState;
 use engine::media_asset::{is_audio_path, is_video_path};
 use gpui::prelude::*;
 use gpui::{CursorStyle, MouseButton, MouseDownEvent, div, px, rgb};
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use std::path::PathBuf;
 use ulid::Ulid;
 
@@ -67,7 +68,8 @@ impl Editor {
             !menu.is_directory && timeline_document::is_timeline_path(&menu.relative_path);
         let can_transcribe = !menu.is_directory
             && (is_video_path(&menu.relative_path) || is_audio_path(&menu.relative_path));
-        let can_rename = !menu.relative_path.as_os_str().is_empty();
+        let is_project_root = menu.relative_path.as_os_str().is_empty();
+        let can_rename = !is_project_root;
         let absolute_path = self.project_root.join(&menu.relative_path);
         let is_active_timeline = self
             .timeline
@@ -92,6 +94,11 @@ impl Editor {
             }
             + if is_timeline_file {
                 120.0
+            } else {
+                0.0
+            }
+            + if is_project_root {
+                40.0
             } else {
                 0.0
             }
@@ -264,6 +271,25 @@ impl Editor {
                             },
                         )),
                     )
+                    .when(is_project_root, |this| {
+                        let project_root = self.project_root.clone();
+                        this.child(file_menu_item("Open in Claude Code", "").on_click(cx.listener(
+                            move |editor, _, _, cx| {
+                                editor.dismiss_context_menu();
+                                cx.notify();
+                                let Some(folder) = project_root.to_str() else {
+                                    log::error!(
+                                        "Could not open the project in Claude Code: {project_root:?} is not valid UTF-8"
+                                    );
+                                    return;
+                                };
+                                cx.open_url(&format!(
+                                    "claude://code/new?folder={}",
+                                    utf8_percent_encode(folder, NON_ALPHANUMERIC)
+                                ));
+                            },
+                        )))
+                    })
                     .child(file_menu_item("Copy Path", "").on_click(cx.listener(
                         move |editor, _, _, cx| {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(
