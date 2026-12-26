@@ -105,7 +105,8 @@ be absolute; relative media paths are rejected. Files with a `.json`
 extension (case-insensitive, including `.timeline.json`) are loaded as timelines
 and summarized with duration, settings, clips, tracks, gaps, and asset usage.
 Other files report media streams, codecs, duration, dimensions, and keyframe spacing
-where applicable. Timeline probing does not open referenced media; use `validate`
+where applicable. Video dimensions are the displayed size, after the reported
+clockwise `rotation`. Timeline probing does not open referenced media; use `validate`
 to check those files. The separate `inspect` command has been removed.
 
 ## Shared timeline contract

@@ -3,6 +3,7 @@ use anyhow::{Context as _, Result, bail};
 use ffmpeg::media::Type;
 use ffmpeg::{codec, format};
 use ffmpeg_next as ffmpeg;
+use media_backend::Rotation;
 use std::fs;
 use std::path::Path;
 use timeline::{Asset, FrameRate, ImageAsset, MediaAsset};
@@ -67,6 +68,8 @@ fn probe_video(path: &Path, id: Ulid) -> Result<Asset> {
         .decoder()
         .video()
         .context("could not inspect video decoder")?;
+    let (width, height) =
+        Rotation::from_stream(&stream)?.displayed_size(decoder.width(), decoder.height());
     let source_frame_rate = frame_rate_from_ffmpeg(stream.avg_frame_rate()).unwrap_or_default();
     let framerate = source_frame_rate.frames_per_second();
     let duration = media_duration(&input, &stream);
@@ -80,8 +83,8 @@ fn probe_video(path: &Path, id: Ulid) -> Result<Asset> {
         path: canonical_path(path),
         name: media_name(path),
         duration,
-        width: decoder.width(),
-        height: decoder.height(),
+        width,
+        height,
         framerate,
         frame_rate_numerator: source_frame_rate.numerator,
         frame_rate_denominator: source_frame_rate.denominator,

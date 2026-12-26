@@ -12,8 +12,11 @@ use ffmpeg_next::{
     util::color,
 };
 use gpui::{App, RenderImage, Window};
-use image::{Frame, RgbaImage};
-use media_backend::VideoFrame;
+use image::{
+    Frame, RgbaImage,
+    imageops::{rotate90, rotate180, rotate270},
+};
+use media_backend::{Rotation, VideoFrame};
 use smallvec::smallvec;
 use std::{
     cell::RefCell,
@@ -55,12 +58,6 @@ impl CpuResources {
 
     /// Converts the decoded picture to BGRA, which GPUI images expect.
     pub fn convert(&mut self, frame: &VideoFrame) -> Result<CpuSurface> {
-        if frame.rotation_degrees.rem_euclid(360.0) != 0.0 {
-            bail!(
-                "Rotated video is not supported: {} degrees",
-                frame.rotation_degrees
-            );
-        }
         let source = &frame.native;
         let (width, height) = (source.width(), source.height());
         let coefficients = match frame.color_space {
@@ -96,9 +93,15 @@ impl CpuResources {
         }
         let pixels = RgbaImage::from_raw(width, height, bytes)
             .context("BGRA frame size does not match its dimensions")?;
+        let upright_pixels = match frame.rotation {
+            Rotation::None => pixels,
+            Rotation::Clockwise90 => rotate90(&pixels),
+            Rotation::Clockwise180 => rotate180(&pixels),
+            Rotation::Clockwise270 => rotate270(&pixels),
+        };
         Ok(CpuSurface {
             image: Arc::new(RetireOnDrop {
-                image: Arc::new(RenderImage::new(smallvec![Frame::new(pixels)])),
+                image: Arc::new(RenderImage::new(smallvec![Frame::new(upright_pixels)])),
                 painted: AtomicBool::new(false),
             }),
         })

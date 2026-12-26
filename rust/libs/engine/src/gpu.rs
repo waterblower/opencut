@@ -19,7 +19,7 @@ use core_video::{
     pixel_buffer_pool::CVPixelBufferPool,
 };
 use ffmpeg_next::util::color;
-use media_backend::VideoFrame;
+use media_backend::{Rotation, VideoFrame};
 use metal::{
     CommandQueue, CompileOptions, ComputePipelineState, Device, MTLCommandBufferStatus,
     MTLPixelFormat, MTLSize, MTLTextureUsage, TextureRef, foreign_types::ForeignTypeRef,
@@ -64,12 +64,6 @@ impl GpuResources {
     /// cannot show. Conversion stays on the GPU; waiting here deliberately keeps the loop serial.
     pub fn convert(&mut self, frame: &VideoFrame) -> Result<CVPixelBuffer> {
         let source = frame.pixel_buffer.clone();
-        if frame.rotation_degrees.rem_euclid(360.0) != 0.0 {
-            bail!(
-                "Rotated video is not supported: {} degrees",
-                frame.rotation_degrees
-            );
-        }
         let (kr, kb) = match frame.color_space {
             color::Space::BT709 => (0.2126, 0.0722),
             color::Space::BT470BG | color::Space::SMPTE170M => (0.299, 0.114),
@@ -114,8 +108,9 @@ impl GpuResources {
                 source.get_plane_count()
             );
         }
-        // Already matches GPUI's fixed full-range BT.601 surface shader.
-        if bits == 8
+        // Already upright and matches GPUI's fixed full-range BT.601 surface shader.
+        if frame.rotation == Rotation::None
+            && bits == 8
             && full_range
             && matches!(
                 frame.color_space,
@@ -124,9 +119,10 @@ impl GpuResources {
         {
             return Ok(source);
         }
-        if self.dimensions != dimensions {
-            self.pool = create_pool(dimensions)?;
-            self.dimensions = dimensions;
+        let output_dimensions = frame.rotation.displayed_size(dimensions.0, dimensions.1);
+        if self.dimensions != output_dimensions {
+            self.pool = create_pool(output_dimensions)?;
+            self.dimensions = output_dimensions;
         }
         let output = self
             .pool
@@ -188,8 +184,18 @@ impl GpuResources {
             std::mem::size_of_val(&transform) as u64,
             transform.as_ptr().cast(),
         );
+        let quarter_turns = frame.rotation as u32;
+        encoder.set_bytes(
+            1,
+            std::mem::size_of_val(&quarter_turns) as u64,
+            (&raw const quarter_turns).cast(),
+        );
         encoder.dispatch_threads(
-            MTLSize::new((dimensions.0 / 2) as u64, (dimensions.1 / 2) as u64, 1),
+            MTLSize::new(
+                (output_dimensions.0 / 2) as u64,
+                (output_dimensions.1 / 2) as u64,
+                1,
+            ),
             MTLSize::new(16, 16, 1),
         );
         encoder.end_encoding();
