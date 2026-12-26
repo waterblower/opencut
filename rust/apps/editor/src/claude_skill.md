@@ -49,3 +49,4 @@ The schema does not say that:
 - `view_state` is the editor's scroll and zoom. Leave it unchanged.
 
 Never modify the source media files.
+Don't export by default.
