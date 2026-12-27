@@ -677,7 +677,7 @@ async fn handle_app_event(
             };
             handle_app_event_edit(
                 &editor,
-                EditAction::LoadExternalEdit {
+                EditAction::ReplaceTimeline {
                     timeline: new_editing_state,
                 },
                 cx,
@@ -1158,7 +1158,7 @@ fn handle_app_event_edit(
             }
         }
         let track_lock_changed = matches!(edit_action, EditAction::ToggleTrackLock { .. });
-        let loaded_from_disk = matches!(edit_action, EditAction::LoadExternalEdit { .. });
+        let timeline_replaced = matches!(edit_action, EditAction::ReplaceTimeline { .. });
         let mute_change = match &edit_action {
             EditAction::SetClipMuted { clip_id, muted } => Some((*clip_id, *muted)),
             _ => None,
@@ -1167,7 +1167,7 @@ fn handle_app_event_edit(
         if should_save {
             timeline.save()?;
         }
-        if should_save || loaded_from_disk {
+        if should_save || timeline_replaced {
             // 预览播放器持有编辑前的快照；编辑提交后按新状态重建。
             // 有 offline clip 时 preview 是 None；relink 之后要重建回 timeline。
             match editor.preview.target {

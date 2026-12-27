@@ -145,10 +145,6 @@ pub(crate) enum EditAction {
     ReplaceTimeline {
         timeline: TimelineEditingState,
     },
-    /// Another program changed the timeline file; `timeline` is what the file now contains.
-    LoadExternalEdit {
-        timeline: TimelineEditingState,
-    },
     KeepTextSections,
     RemoveGaps,
     Undo,
@@ -430,14 +426,6 @@ pub(crate) fn edit_timeline(
                 }
             }
             action @ EditAction::ReplaceTimeline { .. } => {
-                let new_state = timeline.editing_state.edit(action)?;
-                Outcome {
-                    new_state,
-                    record_history: false, // 撤销/重做由调用方维护历史栈。
-                    should_save: true,
-                }
-            }
-            action @ EditAction::LoadExternalEdit { .. } => {
                 let new_state = timeline.editing_state.edit(action)?;
                 // 后处理：正在进行的移动和框选引用旧片段，一并取消。
                 timeline.interaction.clip_move_drag = None;
@@ -848,8 +836,7 @@ impl TimelineEditExt for TimelineEditingState {
                     }
                 }
             }
-            EditAction::ReplaceTimeline { timeline: updated }
-            | EditAction::LoadExternalEdit { timeline: updated } => {
+            EditAction::ReplaceTimeline { timeline: updated } => {
                 data = updated;
             }
         }
