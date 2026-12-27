@@ -4,13 +4,25 @@ use crate::progress_bar::{ProgressBarDrag, progress, progress_bar, seek_position
 use crate::video_player::{PlaybackState, VideoPlayer};
 use engine::video_surface::video_surface_view;
 use gpui::{
-    Bounds, ClickEvent, Context, DragMoveEvent, MouseButton, MouseUpEvent, ObjectFit, Render,
-    Window, div, prelude::*, rgb,
+    AnyElement, Bounds, ClickEvent, Context, DragMoveEvent, MouseButton, MouseUpEvent, ObjectFit,
+    Render, Window, div, prelude::*, rgb,
 };
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 impl Render for VideoPlayer {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.render_with_fullscreen_button(None, cx)
+    }
+}
+
+// Public APIs only
+impl VideoPlayer {
+    /// `fullscreen_button` ends the playback row.
+    pub fn render_with_fullscreen_button(
+        &mut self,
+        fullscreen_button: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let seek_bounds = Rc::new(Cell::new(Bounds::default()));
         let duration = self.duration();
         let ended = match self.is_ended() {
@@ -96,8 +108,10 @@ impl Render for VideoPlayer {
                         position,
                         duration,
                         self.title.clone(),
+                        fullscreen_button,
                     )),
             )
+            .into_any_element()
     }
 }
 

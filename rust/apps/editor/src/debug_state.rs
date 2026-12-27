@@ -1,5 +1,5 @@
 use crate::editor::Editor;
-use crate::preview::PreviewTarget;
+use crate::preview::{PreviewFullscreen, PreviewTarget};
 use anyhow::{Context as _, Result};
 use gpui::{ClipboardItem, Context};
 use serde_json::json;
@@ -36,7 +36,7 @@ fn debug_state(editor: &Editor) -> Result<String> {
         "notes": "Live snapshot; fields may change during playback. No credentials, environment, or raw media bytes are included. Timeline text and asset paths are included.",
         "preview": {
             "target": target,
-            "fullscreen": editor.preview.fullscreen,
+            "fullscreen": !matches!(editor.preview.fullscreen, PreviewFullscreen::Off),
         },
         "timeline": null,
     });

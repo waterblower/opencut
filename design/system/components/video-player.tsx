@@ -1,3 +1,5 @@
+import { COLOR } from "../theme.ts";
+import { Icon } from "./icon.tsx";
 import { Scene } from "./scene.tsx";
 import { Subtitle } from "./subtitle.tsx";
 import type { Markup } from "@design/jsx/jsx-runtime";
@@ -40,9 +42,25 @@ export function PlaybackIcon(props: { icon: PlayerIcon; class?: string }): Marku
   );
 }
 
-/// A video player: the picture above a 64px control bar with scrub track, button, time and file name.
+/// The fullscreen button: a 24px square whose icon shows whether a click enters or exits.
+export function FullscreenButton(props: { action: "enter" | "exit"; hover?: boolean; class?: string }): Markup {
+  return (
+    <span
+      class={`grid size-6 place-items-center rounded-md ${props.hover ? "bg-hover" : ""} ${props.class ?? ""}`}
+    >
+      <Icon
+        name={props.action === "enter" ? "maximize" : "minimize"}
+        color={props.hover ? COLOR.text : COLOR.soft}
+      />
+    </span>
+  );
+}
+
+/// A video player: the picture above a 64px control bar with scrub track, playback button, time,
+/// file name and fullscreen button.
 /// `progress` is the filled length in px. `seek` is the hover preview length, `knob` is "hover" or
-/// "drag", and `hand` places the hand cursor from the panel's top-left.
+/// "drag", and `hand` places the hand cursor from the panel's top-left. `screenHeight` draws the
+/// player in fullscreen on a screen of that height.
 export function VideoPlayer(props: {
   width: number;
   icon: PlayerIcon;
@@ -55,24 +73,35 @@ export function VideoPlayer(props: {
   seek?: number;
   knob?: "hover" | "drag";
   hand?: { left: number; top: number; grab?: boolean };
+  screenHeight?: number;
   class?: string;
 }): Markup {
-  const pictureHeight = props.width * 9 / 16;
+  const sceneHeight = props.width * 9 / 16;
+  const pictureHeight = props.screenHeight === undefined ? sceneHeight : props.screenHeight - 64;
+  const captionScale = props.width / 556;
   const thick = props.knob !== undefined;
   const trackWidth = props.width - 32;
   const trackTop = thick ? 13 : 14;
   const knobSize = props.knob === "drag" ? 16 : 14;
   return (
     <div
-      class={`relative overflow-hidden rounded-[10px] border border-border bg-[#080808] font-sans shadow-[0_6px_0_rgb(0_0_0/0.35)] ${
-        props.class ?? ""
-      }`}
+      class={`relative overflow-hidden bg-[#080808] font-sans ${
+        props.screenHeight === undefined ? "rounded-[10px] border border-border shadow-[0_6px_0_rgb(0_0_0/0.35)]" : ""
+      } ${props.class ?? ""}`}
       style={`width:${props.width}px;height:${pictureHeight + 64}px`}
     >
-      {props.picture === false ? null : <Scene width={props.width} class="absolute top-0 left-0" />}
-      {props.caption === undefined
-        ? null
-        : <Subtitle text={props.caption} size={25} weight={600} baseline={275.44} outlined />}
+      <div class="absolute inset-x-0" style={`top:${(pictureHeight - sceneHeight) / 2}px;height:${sceneHeight}px`}>
+        {props.picture === false ? null : <Scene width={props.width} class="absolute top-0 left-0" />}
+        {props.caption === undefined ? null : (
+          <Subtitle
+            text={props.caption}
+            size={25 * captionScale}
+            weight={600}
+            baseline={275.44 * captionScale}
+            outlined
+          />
+        )}
+      </div>
       <div
         class="absolute inset-x-0 h-16 border-t border-divider bg-panel"
         style={`top:${pictureHeight}px`}
@@ -114,9 +143,13 @@ export function VideoPlayer(props: {
           {props.time}
           <span class="text-muted">{" / "}{props.total}</span>
         </span>
-        <span class="absolute top-[38px] right-4 max-w-[60%] truncate text-xs leading-none text-muted">
+        <span class="absolute top-[38px] right-[45px] max-w-[60%] truncate text-xs leading-none text-muted">
           {props.file}
         </span>
+        <FullscreenButton
+          action={props.screenHeight === undefined ? "enter" : "exit"}
+          class="absolute top-[31px] right-[11px]"
+        />
       </div>
       {props.hand === undefined ? null : <HandCursor left={props.hand.left} top={props.hand.top} grab={props.hand.grab} />}
     </div>

@@ -2,8 +2,8 @@
 
 use crate::format_time;
 use gpui::{
-    CursorStyle, Div, ElementId, PathBuilder, Pixels, Point, Stateful, canvas, div, point,
-    prelude::*, px, rgb,
+    AnyElement, CursorStyle, Div, ElementId, PathBuilder, Pixels, Point, Stateful, canvas, div,
+    point, prelude::*, px, rgb,
 };
 use std::time::Duration;
 
@@ -31,12 +31,14 @@ pub(crate) fn playback_button_view(id: impl Into<ElementId>, icon: PlaybackIcon)
         .child(playback_icon_view(icon))
 }
 
-/// Button, `position / duration`, and the title truncated on the right.
+/// Button, `position / duration`, the title truncated on the right, and the caller's
+/// fullscreen button.
 pub(crate) fn playback_row_view(
     button: Stateful<Div>,
     position: Duration,
     duration: Duration,
     title: String,
+    fullscreen_button: Option<AnyElement>,
 ) -> Div {
     div()
         .h(px(PLAYBACK_ROW_HEIGHT))
@@ -73,6 +75,7 @@ pub(crate) fn playback_row_view(
                 .text_color(rgb(0x777780))
                 .child(title),
         )
+        .children(fullscreen_button)
 }
 
 fn playback_icon_view(icon: PlaybackIcon) -> gpui::AnyElement {
