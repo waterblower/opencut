@@ -103,7 +103,9 @@ pub(crate) enum AppEvent {
     VerticalSplitResized(VerticalSplitState),
     Edit(EditAction),
     /// The open timeline file may have changed on disk, including through the editor's own saves.
-    TimelineFileChanged,
+    TimelineFileChanged {
+        contents: String,
+    },
     DragStarted(AssetBeingDragged),
     DragMove(AssetDragMoveEvent),
     DragDrop,
@@ -666,12 +668,31 @@ async fn handle_app_event(
         AppEvent::Edit(edit_action) => {
             handle_app_event_edit(&editor, edit_action, cx)?;
         }
-        AppEvent::TimelineFileChanged => {
-            // 读取文件到应用修改之间不能有 await，否则会覆盖用户在这期间的编辑。
-            let external_edit = editor.update(cx, |editor, _| match editor.timeline.as_ref() {
-                Some(timeline) => timeline.external_edit(),
-                None => Ok(None), // 事件发出后时间线已关闭
-            })?;
+        AppEvent::TimelineFileChanged { contents } => {
+            let external_edit =
+                editor.update(cx, |editor, _| -> Result<Option<TimelineEditingState>> {
+                    let Some(timeline) = editor.timeline.as_ref() else {
+                        return Ok(None);
+                    };
+                    // 这两种拖动先改内存、松开时才保存，期间内存与文件不同并不代表文件被外部修改。
+                    if timeline.clip_trim_drag.is_some() || timeline.text_drag.is_some() {
+                        return Ok(None);
+                    }
+                    let file_state = serde_json::from_str::<TimelineSerialization>(&contents)
+                        .context(format!("Parsing timeline JSON {}", timeline.path.display()))?
+                        .editing_state;
+                    file_state
+                        .validate()
+                        .context(format!("Validating timeline {}", timeline.path.display()))?;
+                    // 编辑器自己的保存也会触发本事件，此时两者相同。
+                    // 比较序列化后的值：字幕背景的不透明度保存时会舍入，内存值与读回的值可能不同。
+                    if serde_json::to_value(&file_state)?
+                        == serde_json::to_value(&timeline.editing_state)?
+                    {
+                        return Ok(None);
+                    }
+                    Ok(Some(file_state))
+                })?;
             let Some(new_editing_state) = external_edit else {
                 return Ok(());
             };

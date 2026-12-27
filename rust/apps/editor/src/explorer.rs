@@ -16,6 +16,7 @@ use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -577,7 +578,8 @@ fn load_explorer_expansion(project_root: &Path) -> ExplorerExpansion {
 }
 
 /// Rescans the visible file tree whenever something under `project_root` changes, and emits
-/// [`AppEvent::TimelineFileChanged`] when the open timeline file may be among the changes.
+/// [`AppEvent::TimelineFileChanged`] with the contents of the open timeline file when it may be
+/// among the changes.
 /// The watch lasts as long as the returned task.
 fn watch_file_tree(project_root: PathBuf, cx: &mut Context<Editor>) -> Task<()> {
     // 一次改动常带来一串事件；等这段时间让它们到齐，再只重扫一次。
@@ -660,9 +662,9 @@ fn watch_file_tree(project_root: PathBuf, cx: &mut Context<Editor>) -> Task<()> 
                     break;
                 }
             }
-            let emission = editor.update(cx, |editor, cx| {
+            let timeline_path_to_read = editor.update(cx, |editor, _| {
                 let Some(timeline) = editor.timeline.as_ref() else {
-                    return;
+                    return None;
                 };
                 // 只比较文件名：事件中的路径已解析符号链接，可能与 timeline.path 写法不同。
                 let timeline_file_may_have_changed = events.iter().any(|event| match event {
@@ -675,9 +677,30 @@ fn watch_file_tree(project_root: PathBuf, cx: &mut Context<Editor>) -> Task<()> 
                     }
                     Err(_) => true,
                 });
-                if timeline_file_may_have_changed {
-                    editor.emit_event(cx, AppEvent::TimelineFileChanged);
+                if !timeline_file_may_have_changed {
+                    return None;
                 }
+                Some(timeline.path.clone())
+            });
+            let timeline_path = match timeline_path_to_read {
+                Ok(Some(timeline_path)) => timeline_path,
+                Ok(None) => continue,
+                Err(error) => {
+                    log::debug!("editor released: {error:?}");
+                    break;
+                }
+            };
+            let contents = match tokio::fs::read_to_string(&timeline_path).await {
+                Ok(contents) => contents,
+                // 文件被外部删除时保留内存中的内容，下次保存会重新创建它。
+                Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                Err(error) => {
+                    log::error!("Could not read {}: {error:?}", timeline_path.display());
+                    continue;
+                }
+            };
+            let emission = editor.update(cx, |editor, cx| {
+                editor.emit_event(cx, AppEvent::TimelineFileChanged { contents });
             });
             match emission {
                 Ok(()) => {
