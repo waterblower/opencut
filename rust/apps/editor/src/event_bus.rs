@@ -102,6 +102,8 @@ pub(crate) enum AppEvent {
     HorizontalSplitResized(HorizontalSplitState),
     VerticalSplitResized(VerticalSplitState),
     Edit(EditAction),
+    /// The open timeline file may have changed on disk, including through the editor's own saves.
+    TimelineFileChanged,
     DragStarted(AssetBeingDragged),
     DragMove(AssetDragMoveEvent),
     DragDrop,
@@ -664,6 +666,28 @@ async fn handle_app_event(
         AppEvent::Edit(edit_action) => {
             handle_app_event_edit(&editor, edit_action, cx)?;
         }
+        AppEvent::TimelineFileChanged => {
+            // 读取文件到应用修改之间不能有 await，否则会覆盖用户在这期间的编辑。
+            let external_edit = editor.update(cx, |editor, _| match editor.timeline.as_ref() {
+                Some(timeline) => timeline.external_edit(),
+                None => Ok(None), // 事件发出后时间线已关闭
+            })?;
+            let Some(new_editing_state) = external_edit else {
+                return Ok(());
+            };
+            handle_app_event_edit(
+                &editor,
+                EditAction::LoadExternalEdit {
+                    timeline: new_editing_state,
+                },
+                cx,
+            )?;
+            editor.update(cx, |editor, cx| {
+                editor.property_panel_state.transform_input_clip_id = None;
+                editor.property_panel_state.text_input_clip_id = None;
+                editor.schedule_active_timeline_waveforms(cx);
+            });
+        }
         AppEvent::DragStarted(asset) => {
             editor.update(cx, |editor, cx| {
                 editor.active_asset_drag = asset;
@@ -1112,7 +1136,7 @@ fn add_clips_action(
     }
 }
 
-pub(crate) fn handle_app_event_edit(
+fn handle_app_event_edit(
     editor: &Entity<Editor>,
     edit_action: EditAction,
     cx: &mut AsyncApp,

@@ -1,11 +1,9 @@
-use crate::edit_action::EditAction;
 use crate::editor::Editor;
-use crate::event_bus::{AppEvent, handle_app_event_edit};
+use crate::event_bus::AppEvent;
 use crate::explorer_file_entry::{FileTreeEntry, FileTreeEntryKind, search_tree, visible_tree};
 use crate::preview::{PreviewTarget, timeline_preview_target};
 use crate::theme::{ACCENT, BORDER, MUTED, PANEL, SURFACE, TEXT};
 use crate::ui_components::TextInput;
-use ::timeline::TimelineEditingState;
 use anyhow::{Result, anyhow, bail};
 use futures::StreamExt;
 use futures::channel::mpsc;
@@ -578,8 +576,8 @@ fn load_explorer_expansion(project_root: &Path) -> ExplorerExpansion {
     }
 }
 
-/// Rescans the visible file tree whenever something under `project_root` changes, and loads
-/// changes that other programs make to the open timeline file.
+/// Rescans the visible file tree whenever something under `project_root` changes, and emits
+/// [`AppEvent::TimelineFileChanged`] when the open timeline file may be among the changes.
 /// The watch lasts as long as the returned task.
 fn watch_file_tree(project_root: PathBuf, cx: &mut Context<Editor>) -> Task<()> {
     // 一次改动常带来一串事件；等这段时间让它们到齐，再只重扫一次。
@@ -662,57 +660,34 @@ fn watch_file_tree(project_root: PathBuf, cx: &mut Context<Editor>) -> Task<()> 
                     break;
                 }
             }
-            let external_edit =
-                editor.update(cx, |editor, _| -> Result<Option<TimelineEditingState>> {
-                    let Some(timeline) = editor.timeline.as_ref() else {
-                        return Ok(None);
-                    };
-                    // 只比较文件名：事件中的路径已解析符号链接，可能与 timeline.path 写法不同。
-                    let timeline_file_may_have_changed = events.iter().any(|event| match event {
-                        Ok(event) => {
-                            event.need_rescan()
-                                || event
-                                    .paths
-                                    .iter()
-                                    .any(|path| path.file_name() == timeline.path.file_name())
-                        }
-                        Err(_) => true,
-                    });
-                    if !timeline_file_may_have_changed {
-                        return Ok(None);
+            let emission = editor.update(cx, |editor, cx| {
+                let Some(timeline) = editor.timeline.as_ref() else {
+                    return;
+                };
+                // 只比较文件名：事件中的路径已解析符号链接，可能与 timeline.path 写法不同。
+                let timeline_file_may_have_changed = events.iter().any(|event| match event {
+                    Ok(event) => {
+                        event.need_rescan()
+                            || event
+                                .paths
+                                .iter()
+                                .any(|path| path.file_name() == timeline.path.file_name())
                     }
-                    timeline.external_edit()
+                    Err(_) => true,
                 });
-            let new_editing_state = match external_edit {
-                Ok(Ok(Some(new_editing_state))) => new_editing_state,
-                Ok(Ok(None)) => continue,
-                Ok(Err(error)) => {
-                    log::error!("Could not load the changed timeline file: {error:?}");
-                    continue;
+                if timeline_file_may_have_changed {
+                    editor.emit_event(cx, AppEvent::TimelineFileChanged);
+                }
+            });
+            match emission {
+                Ok(()) => {
+                    // do nothing
                 }
                 Err(error) => {
                     log::debug!("editor released: {error:?}");
                     break;
                 }
-            };
-            let Some(editor_entity) = editor.upgrade() else {
-                break;
-            };
-            if let Err(error) = handle_app_event_edit(
-                &editor_entity,
-                EditAction::LoadExternalEdit {
-                    timeline: new_editing_state,
-                },
-                cx,
-            ) {
-                log::error!("Could not apply the changed timeline file: {error:?}");
-                continue;
             }
-            editor_entity.update(cx, |editor, cx| {
-                editor.property_panel_state.transform_input_clip_id = None;
-                editor.property_panel_state.text_input_clip_id = None;
-                editor.schedule_active_timeline_waveforms(cx);
-            });
         }
     })
 }
