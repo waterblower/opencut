@@ -576,7 +576,8 @@ fn load_explorer_expansion(project_root: &Path) -> ExplorerExpansion {
     }
 }
 
-/// Rescans the visible file tree whenever something under `project_root` changes.
+/// Rescans the visible file tree whenever something under `project_root` changes, and emits
+/// [`AppEvent::TimelineFileChanged`] when the open timeline file may be among the changes.
 /// The watch lasts as long as the returned task.
 fn watch_file_tree(project_root: PathBuf, cx: &mut Context<Editor>) -> Task<()> {
     // 一次改动常带来一串事件；等这段时间让它们到齐，再只重扫一次。
@@ -623,6 +624,26 @@ fn watch_file_tree(project_root: PathBuf, cx: &mut Context<Editor>) -> Task<()> 
                 continue;
             }
             let result = editor.update(cx, |editor, cx| -> Result<()> {
+                // 只比较文件名：事件中的路径已解析符号链接，可能与 timeline.path 写法不同。
+                let changed_timeline_path = editor
+                    .timeline
+                    .as_ref()
+                    .map(|timeline| timeline.path.clone())
+                    .filter(|timeline_path| {
+                        events.iter().any(|event| match event {
+                            Ok(event) => {
+                                event.need_rescan()
+                                    || event
+                                        .paths
+                                        .iter()
+                                        .any(|path| path.file_name() == timeline_path.file_name())
+                            }
+                            Err(_) => true,
+                        })
+                    });
+                if let Some(path) = changed_timeline_path {
+                    editor.emit_event(cx, AppEvent::TimelineFileChanged { path });
+                }
                 editor.explorer.refresh_file_tree(&editor.project_root)?;
                 // 素材文件可能被移走或放回；offline 状态变了就按新状态重建 preview。
                 match editor.timeline.as_mut() {

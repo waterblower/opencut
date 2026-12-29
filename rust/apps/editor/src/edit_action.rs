@@ -427,10 +427,15 @@ pub(crate) fn edit_timeline(
             }
             action @ EditAction::ReplaceTimeline { .. } => {
                 let new_state = timeline.editing_state.edit(action)?;
+                // 后处理：正在进行的移动和框选引用旧片段，一并取消。
+                timeline.interaction.clip_move_drag = None;
+                timeline.interaction.marquee_selection = None;
+                timeline.interaction.snap_guide = None;
+                timeline.interaction.retain_selected_clips(&new_state.clips);
                 Outcome {
                     new_state,
-                    record_history: false, // 撤销/重做由调用方维护历史栈。
-                    should_save: true,
+                    record_history: true,
+                    should_save: false, // 内容来自磁盘；写回会干扰仍在编辑该文件的程序。
                 }
             }
             EditAction::Undo => {
@@ -444,22 +449,7 @@ pub(crate) fn edit_timeline(
                 // 后处理：移动历史栈，并从选择中去掉撤销后已不存在的片段。
                 timeline.undo_stack.pop();
                 timeline.redo_stack.push(current);
-                let available_clip_ids = new_state.clips.iter().map(Clip::id).collect::<HashSet<_>>();
-                timeline
-                    .interaction
-                    .selected_clip_ids
-                    .retain(|clip_id| available_clip_ids.contains(clip_id));
-                timeline.interaction.selected_clip_id = timeline
-                    .interaction
-                    .selected_clip_id
-                    .filter(|clip_id| timeline.interaction.selected_clip_ids.contains(clip_id))
-                    .or_else(|| {
-                        new_state
-                            .clips
-                            .iter()
-                            .find(|clip| timeline.interaction.selected_clip_ids.contains(&clip.id()))
-                            .map(Clip::id)
-                    });
+                timeline.interaction.retain_selected_clips(&new_state.clips);
                 Outcome {
                     new_state,
                     record_history: false, // 历史栈已在上面移动，不再记录。
@@ -477,22 +467,7 @@ pub(crate) fn edit_timeline(
                 // 后处理：移动历史栈，并从选择中去掉重做后已不存在的片段。
                 timeline.redo_stack.pop();
                 timeline.undo_stack.push(current);
-                let available_clip_ids = new_state.clips.iter().map(Clip::id).collect::<HashSet<_>>();
-                timeline
-                    .interaction
-                    .selected_clip_ids
-                    .retain(|clip_id| available_clip_ids.contains(clip_id));
-                timeline.interaction.selected_clip_id = timeline
-                    .interaction
-                    .selected_clip_id
-                    .filter(|clip_id| timeline.interaction.selected_clip_ids.contains(clip_id))
-                    .or_else(|| {
-                        new_state
-                            .clips
-                            .iter()
-                            .find(|clip| timeline.interaction.selected_clip_ids.contains(&clip.id()))
-                            .map(Clip::id)
-                    });
+                timeline.interaction.retain_selected_clips(&new_state.clips);
                 Outcome {
                     new_state,
                     record_history: false, // 历史栈已在上面移动，不再记录。

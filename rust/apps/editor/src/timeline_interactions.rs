@@ -58,6 +58,26 @@ pub(super) struct TimelineInteractionState {
     pub(super) marquee_selection: Option<MarqueeSelection>,
 }
 
+// Public APIs only
+impl TimelineInteractionState {
+    /// Deselects clips that are not in `clips`. When the primary clip is gone, the first
+    /// remaining selected clip becomes primary.
+    pub(super) fn retain_selected_clips(&mut self, clips: &[Clip]) {
+        let available_clip_ids = clips.iter().map(Clip::id).collect::<HashSet<_>>();
+        self.selected_clip_ids
+            .retain(|clip_id| available_clip_ids.contains(clip_id));
+        self.selected_clip_id = self
+            .selected_clip_id
+            .filter(|clip_id| self.selected_clip_ids.contains(clip_id))
+            .or_else(|| {
+                clips
+                    .iter()
+                    .find(|clip| self.selected_clip_ids.contains(&clip.id()))
+                    .map(Clip::id)
+            });
+    }
+}
+
 impl TimelineRuntimeState {
     pub(super) fn selected_clips_editable(&self) -> bool {
         !self.interaction.selected_clip_ids.is_empty()

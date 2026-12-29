@@ -54,7 +54,7 @@ notify = "=8.2.1"
 percent-encoding = "2"
 smallvec = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] } # 读回的浮点数与保存前完全相同，编辑器据此判断时间线文件是否被外部修改
 unicode-segmentation = "1"
 unicode-script = "0.5.8"
 ulid = { version = "3", features = ["serde"] }
