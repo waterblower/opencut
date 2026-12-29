@@ -10,6 +10,7 @@ mod transcribe;
 use args::{Args, Command};
 use clap::Parser;
 use engine::probe;
+use schemars::schema_for;
 use serde_json::{Value, json};
 use std::{
     io::{self, Write},
@@ -162,6 +163,8 @@ async fn run(command: Command, api_key: Option<&str>) -> Result<Value> {
                 )),
             }
         }
+        Command::Schema => serde_json::to_value(schema_for!(TimelineSerialization))
+            .context("Serializing the timeline JSON Schema"),
         Command::Validate { timeline } => {
             let doc = TimelineSerialization::load(&timeline)?.editing_state;
             let base = document::asset_base(&timeline)?;

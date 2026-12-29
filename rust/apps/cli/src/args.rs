@@ -43,6 +43,8 @@ pub(crate) enum Command {
     Probe { file: PathBuf },
     /// Check document semantics and referenced media; stop if a media file cannot be probed.
     Validate { timeline: PathBuf },
+    /// Print the JSON Schema of timeline files.
+    Schema,
 }
 
 #[derive(clap::Args)]
