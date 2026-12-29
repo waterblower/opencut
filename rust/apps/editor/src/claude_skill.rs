@@ -33,7 +33,8 @@ pub(crate) fn add_claude_skill(project_root: &Path, editor_executable: &Path) ->
         return Err(anyhow!("{} is not valid UTF-8", cli_path.display()));
     };
 
-    let skill = include_str!("claude_skill.md").replace("{{OPENCUT_CLI}}", cli_path_text);
+    let skill =
+        include_str!("../skills/opencut/SKILL.md").replace("{{OPENCUT_CLI}}", cli_path_text);
     fs::create_dir_all(&directory).context(format!("Creating {}", directory.display()))?;
     fs::write(&skill_path, skill).context(format!("Writing {}", skill_path.display()))
 }
