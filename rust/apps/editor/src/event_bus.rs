@@ -43,6 +43,7 @@ use platform_fs::move_to_trash;
 use player_ui::Seeker;
 use player_ui::timeline_player::TimelinePlayer;
 use std::collections::HashSet;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use timeline::TimelineSerialization;
@@ -102,9 +103,9 @@ pub(crate) enum AppEvent {
     HorizontalSplitResized(HorizontalSplitState),
     VerticalSplitResized(VerticalSplitState),
     Edit(EditAction),
-    /// The open timeline file may have changed on disk, including through the editor's own saves.
+    /// The timeline file at `path` may have changed on disk, including through the editor's own saves.
     TimelineFileChanged {
-        contents: String,
+        path: PathBuf,
     },
     DragStarted(AssetBeingDragged),
     DragMove(AssetDragMoveEvent),
@@ -668,27 +669,49 @@ async fn handle_app_event(
         AppEvent::Edit(edit_action) => {
             handle_app_event_edit(&editor, edit_action, cx)?;
         }
-        AppEvent::TimelineFileChanged { contents } => {
+        AppEvent::TimelineFileChanged { path } => {
+            let state_before_read =
+                editor.update(cx, |editor, _| match editor.timeline.as_ref() {
+                    Some(timeline) if timeline.path == path => {
+                        serde_json::to_value(&timeline.editing_state).map(Some)
+                    }
+                    Some(_) | None => Ok(None), // 事件发出后已切换或关闭时间线
+                })?;
+            let Some(state_before_read) = state_before_read else {
+                return Ok(());
+            };
+            let contents = match tokio::fs::read_to_string(&path).await {
+                Ok(contents) => contents,
+                // 文件被外部删除时保留内存中的内容，下次保存会重新创建它。
+                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+                Err(error) => {
+                    return Err(error).context(format!("Reading timeline {}", path.display()));
+                }
+            };
             let external_edit =
                 editor.update(cx, |editor, _| -> Result<Option<TimelineEditingState>> {
                     let Some(timeline) = editor.timeline.as_ref() else {
                         return Ok(None);
                     };
+                    // 读取期间可能切换了时间线；只替换 path 对应的那一个。
+                    if timeline.path != path {
+                        return Ok(None);
+                    }
                     // 这两种拖动先改内存、松开时才保存，期间内存与文件不同并不代表文件被外部修改。
                     if timeline.clip_trim_drag.is_some() || timeline.text_drag.is_some() {
                         return Ok(None);
                     }
-                    let file_state = serde_json::from_str::<TimelineSerialization>(&contents)
-                        .context(format!("Parsing timeline JSON {}", timeline.path.display()))?
-                        .editing_state;
-                    file_state
-                        .validate()
-                        .context(format!("Validating timeline {}", timeline.path.display()))?;
-                    // 编辑器自己的保存也会触发本事件，此时两者相同。
                     // 比较序列化后的值：字幕背景的不透明度保存时会舍入，内存值与读回的值可能不同。
-                    if serde_json::to_value(&file_state)?
-                        == serde_json::to_value(&timeline.editing_state)?
-                    {
+                    let current_state = serde_json::to_value(&timeline.editing_state)?;
+                    // 读取期间有新的编辑，读到的内容可能已过时；那次编辑的保存会再次触发本事件。
+                    if current_state != state_before_read {
+                        return Ok(None);
+                    }
+                    let file_state = serde_json::from_str::<TimelineSerialization>(&contents)
+                        .context(format!("Parsing timeline JSON {}", path.display()))?
+                        .editing_state;
+                    // 编辑器自己的保存也会触发本事件，此时两者相同。
+                    if serde_json::to_value(&file_state)? == current_state {
                         return Ok(None);
                     }
                     Ok(Some(file_state))
@@ -702,7 +725,8 @@ async fn handle_app_event(
                     timeline: new_editing_state,
                 },
                 cx,
-            )?;
+            )
+            .context(format!("Loading external changes to {}", path.display()))?;
             editor.update(cx, |editor, cx| {
                 editor.property_panel_state.transform_input_clip_id = None;
                 editor.property_panel_state.text_input_clip_id = None;
