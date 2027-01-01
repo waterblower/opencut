@@ -91,8 +91,7 @@ cp "$ffmpeg_dir"/COPYING.* "$ffmpeg_dir/LICENSE.md" "$contents/Resources/FFmpeg/
 
 iconset="$(mktemp -d)/AppIcon.iconset"
 # Quick Look thumbnails (qlmanage) have a white background, so the icon is rendered with resvg.
-cargo run --release --config .cargo/macos.toml -p editor --example render_icon -- \
-    ../icons/app-icon.svg "$iconset"
+cargo run --release -p render-icon -- ../icons/app-icon.svg "$iconset"
 iconutil -c icns "$iconset" -o "$contents/Resources/AppIcon.icns"
 
 cat > "$contents/Info.plist" <<PLIST

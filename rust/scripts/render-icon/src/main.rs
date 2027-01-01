@@ -1,6 +1,6 @@
 //! Renders an SVG icon to a macOS `.iconset` folder, keeping transparent pixels transparent.
 //! Used by `scripts/release-mac.sh`:
-//! `cargo run -p editor --example render_icon -- <icon.svg> <output.iconset>`
+//! `cargo run --release -p render-icon -- <icon.svg> <output.iconset>`
 
 use std::path::PathBuf;
 
