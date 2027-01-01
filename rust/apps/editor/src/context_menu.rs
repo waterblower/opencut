@@ -13,7 +13,7 @@ use crate::transcription_window::{ClipRange, TranscriptionScope};
 use ::timeline::TimelineEditingState;
 use engine::media_asset::{is_audio_path, is_video_path};
 use gpui::prelude::*;
-use gpui::{CursorStyle, MouseButton, MouseDownEvent, div, px, rgb};
+use gpui::{CursorStyle, MouseButton, MouseDownEvent, anchored, div, point, px, rgb};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use std::path::PathBuf;
 use ulid::Ulid;
@@ -48,7 +48,7 @@ impl Editor {
     ) -> Option<gpui::AnyElement> {
         match &self.context_menu {
             ContextMenu::None => None,
-            ContextMenu::File(menu) => Some(self.file_menu_overlay(menu, viewport, cx)),
+            ContextMenu::File(menu) => Some(self.file_menu_overlay(menu, cx)),
             ContextMenu::TimelineClip(menu) => {
                 Some(self.timeline_clip_menu_overlay(menu, viewport, cx))
             }
@@ -59,7 +59,6 @@ impl Editor {
     fn file_menu_overlay(
         &self,
         menu: &FileContextMenu,
-        viewport: gpui::Size<gpui::Pixels>,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let width = 268.0;
@@ -81,43 +80,6 @@ impl Editor {
             .is_some_and(|timeline| timeline.path.starts_with(&absolute_path));
         let can_trash = can_rename && (is_active_timeline || !contains_active_timeline);
         let trash_relative_path = menu.relative_path.clone();
-        let height = 132.0
-            + if can_transcribe {
-                40.0
-            } else {
-                0.0
-            }
-            + if can_create_timeline {
-                40.0
-            } else {
-                0.0
-            }
-            + if is_timeline_file {
-                120.0
-            } else {
-                0.0
-            }
-            + if is_project_root {
-                40.0
-            } else {
-                0.0
-            }
-            + if can_rename {
-                40.0
-            } else {
-                0.0
-            }
-            + if can_trash {
-                40.0
-            } else {
-                0.0
-            };
-        let left = menu
-            .x
-            .clamp(8.0, (f32::from(viewport.width) - width - 8.0).max(8.0));
-        let top = menu
-            .y
-            .clamp(8.0, (f32::from(viewport.height) - height - 8.0).max(8.0));
 
         div()
             .id("file-context-menu-overlay")
@@ -139,193 +101,195 @@ impl Editor {
                 }),
             )
             .child(
-                div()
-                    .id("file-context-menu")
-                    .absolute()
-                    .left(px(left))
-                    .top(px(top))
-                    .w(px(width))
-                    .p_1()
-                    .flex()
-                    .flex_col()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(rgb(BORDER))
-                    .bg(rgb(0x1b1b1e))
-                    .shadow_lg()
-                    .occlude()
-                    .when(can_create_timeline, |this| {
-                        let directory = menu.relative_path.clone();
-                        this.child(
-                            file_menu_item("Create New Timeline", "").on_click(cx.listener(
-                                move |editor, _, window, cx| {
-                                    editor.begin_create_timeline(directory.clone(), window, cx);
-                                },
-                            )),
-                        )
-                    })
-                    .when(can_transcribe, |this| {
-                        let source_path = self.project_root.join(&menu.relative_path);
-                        let project_root = self.project_root.clone();
-                        this.child(file_menu_item("Generate SRT", "").on_click(cx.listener(
-                            move |editor, _, _, cx| {
-                                editor.dismiss_context_menu();
-                                cx.notify();
-                                editor.emit_event(
-                                    cx,
-                                    AppEvent::OpenTranscribeWindow {
-                                        audio_source_path: source_path.clone(),
-                                        scope: TranscriptionScope::File,
-                                        project_root: project_root.clone(),
-                                    },
-                                );
-                            },
-                        )))
-                    })
-                    .when(is_timeline_file, |this| {
-                        let timeline_path = menu.relative_path.clone();
-                        this.child(file_menu_item("Settings", "").on_click(cx.listener(
-                            move |editor, _, _, cx| {
-                                editor.dismiss_context_menu();
-                                if let Err(error) = editor.open_timeline(timeline_path.clone(), cx)
-                                {
-                                    eprintln!("{error}");
-                                    return;
-                                }
-                                if editor.timeline.as_ref().is_some_and(|timeline| {
-                                    timeline.path == editor.project_root.join(&timeline_path)
-                                }) {
-                                    editor.settings_open = true;
-                                }
-                                cx.notify();
-                            },
-                        )))
-                    })
-                    .when(is_timeline_file, |this| {
-                        let timeline_path = self.project_root.join(&menu.relative_path);
-                        let project_root = self.project_root.clone();
-                        this.child(file_menu_item("Generate SRT", "").on_click(cx.listener(
-                            move |editor, _, _, cx| {
-                                editor.dismiss_context_menu();
-                                cx.notify();
-                                editor.emit_event(
-                                    cx,
-                                    AppEvent::OpenTranscribeWindow {
-                                        audio_source_path: timeline_path.clone(),
-                                        scope: TranscriptionScope::Timeline,
-                                        project_root: project_root.clone(),
-                                    },
-                                );
-                            },
-                        )))
-                    })
-                    .when(is_timeline_file, |this| {
-                        let timeline_path = menu.relative_path.clone();
-                        this.child(
-                            file_menu_item("Keep Text Sections", "").on_click(cx.listener(
-                                move |editor, _, _, cx| {
-                                    editor.dismiss_context_menu();
-                                    cx.notify();
-                                    if let Err(error) =
-                                        editor.open_timeline(timeline_path.clone(), cx)
-                                    {
-                                        log::error!("Could not open timeline: {error:?}");
-                                        return;
-                                    }
-                                    editor.emit_event(
-                                        cx,
-                                        AppEvent::Edit(EditAction::KeepTextSections),
-                                    );
-                                },
-                            )),
-                        )
-                    })
-                    .when(is_timeline_file, |this| {
-                        let timeline_path = menu.relative_path.clone();
-                        this.child(file_menu_item("Remove Gaps", "").on_click(cx.listener(
-                            move |editor, _, _, cx| {
-                                editor.dismiss_context_menu();
-                                cx.notify();
-                                if let Err(error) = editor.open_timeline(timeline_path.clone(), cx)
-                                {
-                                    log::error!("Could not open timeline: {error:?}");
-                                    return;
-                                }
-                                editor.emit_event(cx, AppEvent::Edit(EditAction::RemoveGaps));
-                            },
-                        )))
-                    })
+                anchored()
+                    .position(point(px(menu.x), px(menu.y)))
+                    .snap_to_window_with_margin(px(8.0))
                     .child(
-                        file_menu_item("Reveal in Finder", "⌥⌘R").on_click(cx.listener(
-                            |editor, _, _, cx| {
-                                editor.reveal_selected_file(cx);
-                                cx.notify();
-                            },
-                        )),
-                    )
-                    .child(
-                        file_menu_item("Open in Default App", "⌃⇧↵").on_click(cx.listener(
-                            |editor, _, _, cx| {
-                                editor.open_selected_file_in_default_app(cx);
-                                cx.notify();
-                            },
-                        )),
-                    )
-                    .when(is_project_root, |this| {
-                        let project_root = self.project_root.clone();
-                        this.child(file_menu_item("Open in Claude Code", "").on_click(cx.listener(
-                            move |editor, _, _, cx| {
-                                editor.dismiss_context_menu();
-                                cx.notify();
-                                let Some(folder) = project_root.to_str() else {
-                                    log::error!(
-                                        "Could not open the project in Claude Code: {project_root:?} is not valid UTF-8"
-                                    );
-                                    return;
-                                };
-                                cx.open_url(&format!(
-                                    "claude://code/new?folder={}",
-                                    utf8_percent_encode(folder, NON_ALPHANUMERIC)
-                                ));
-                            },
-                        )))
-                    })
-                    .child(file_menu_item("Copy Path", "").on_click(cx.listener(
-                        move |editor, _, _, cx| {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                absolute_path.to_string_lossy().into_owned(),
-                            ));
-                            editor.dismiss_context_menu();
-                            cx.notify();
-                        },
-                    )))
-                    .when(can_rename, |this| {
-                        this.child(file_menu_item("Rename", "").on_click(cx.listener(
-                            |editor, _, window, cx| {
-                                editor.begin_rename(window, cx);
-                            },
-                        )))
-                    })
-                    .when(can_trash, |this| {
-                        this.child(
-                            file_menu_item("Move to Trash", "")
-                                .text_color(rgb(ERROR))
-                                .on_click(cx.listener(move |editor, _, _, cx| {
-                                    editor.dismiss_context_menu();
-                                    if is_active_timeline {
-                                        editor.explorer.trash_timeline_dialog_open = true;
-                                    } else {
+                        div()
+                            .id("file-context-menu")
+                            .w(px(width))
+                            .p_1()
+                            .flex()
+                            .flex_col()
+                            .rounded_lg()
+                            .border_1()
+                            .border_color(rgb(BORDER))
+                            .bg(rgb(0x1b1b1e))
+                            .shadow_lg()
+                            .occlude()
+                            .when(can_create_timeline, |this| {
+                                let directory = menu.relative_path.clone();
+                                this.child(
+                                    file_menu_item("Create New Timeline", "").on_click(cx.listener(
+                                        move |editor, _, window, cx| {
+                                            editor.begin_create_timeline(directory.clone(), window, cx);
+                                        },
+                                    )),
+                                )
+                            })
+                            .when(can_transcribe, |this| {
+                                let source_path = self.project_root.join(&menu.relative_path);
+                                let project_root = self.project_root.clone();
+                                this.child(file_menu_item("Generate SRT", "").on_click(cx.listener(
+                                    move |editor, _, _, cx| {
+                                        editor.dismiss_context_menu();
+                                        cx.notify();
                                         editor.emit_event(
                                             cx,
-                                            AppEvent::MoveToTrash {
-                                                relative_path: trash_relative_path.clone(),
+                                            AppEvent::OpenTranscribeWindow {
+                                                audio_source_path: source_path.clone(),
+                                                scope: TranscriptionScope::File,
+                                                project_root: project_root.clone(),
                                             },
                                         );
-                                    }
+                                    },
+                                )))
+                            })
+                            .when(is_timeline_file, |this| {
+                                let timeline_path = menu.relative_path.clone();
+                                this.child(file_menu_item("Settings", "").on_click(cx.listener(
+                                    move |editor, _, _, cx| {
+                                        editor.dismiss_context_menu();
+                                        if let Err(error) = editor.open_timeline(timeline_path.clone(), cx)
+                                        {
+                                            eprintln!("{error}");
+                                            return;
+                                        }
+                                        if editor.timeline.as_ref().is_some_and(|timeline| {
+                                            timeline.path == editor.project_root.join(&timeline_path)
+                                        }) {
+                                            editor.settings_open = true;
+                                        }
+                                        cx.notify();
+                                    },
+                                )))
+                            })
+                            .when(is_timeline_file, |this| {
+                                let timeline_path = self.project_root.join(&menu.relative_path);
+                                let project_root = self.project_root.clone();
+                                this.child(file_menu_item("Generate SRT", "").on_click(cx.listener(
+                                    move |editor, _, _, cx| {
+                                        editor.dismiss_context_menu();
+                                        cx.notify();
+                                        editor.emit_event(
+                                            cx,
+                                            AppEvent::OpenTranscribeWindow {
+                                                audio_source_path: timeline_path.clone(),
+                                                scope: TranscriptionScope::Timeline,
+                                                project_root: project_root.clone(),
+                                            },
+                                        );
+                                    },
+                                )))
+                            })
+                            .when(is_timeline_file, |this| {
+                                let timeline_path = menu.relative_path.clone();
+                                this.child(
+                                    file_menu_item("Keep Text Sections", "").on_click(cx.listener(
+                                        move |editor, _, _, cx| {
+                                            editor.dismiss_context_menu();
+                                            cx.notify();
+                                            if let Err(error) =
+                                                editor.open_timeline(timeline_path.clone(), cx)
+                                            {
+                                                log::error!("Could not open timeline: {error:?}");
+                                                return;
+                                            }
+                                            editor.emit_event(
+                                                cx,
+                                                AppEvent::Edit(EditAction::KeepTextSections),
+                                            );
+                                        },
+                                    )),
+                                )
+                            })
+                            .when(is_timeline_file, |this| {
+                                let timeline_path = menu.relative_path.clone();
+                                this.child(file_menu_item("Remove Gaps", "").on_click(cx.listener(
+                                    move |editor, _, _, cx| {
+                                        editor.dismiss_context_menu();
+                                        cx.notify();
+                                        if let Err(error) = editor.open_timeline(timeline_path.clone(), cx)
+                                        {
+                                            log::error!("Could not open timeline: {error:?}");
+                                            return;
+                                        }
+                                        editor.emit_event(cx, AppEvent::Edit(EditAction::RemoveGaps));
+                                    },
+                                )))
+                            })
+                            .child(
+                                file_menu_item("Reveal in Finder", "⌥⌘R").on_click(cx.listener(
+                                    |editor, _, _, cx| {
+                                        editor.reveal_selected_file(cx);
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                file_menu_item("Open in Default App", "⌃⇧↵").on_click(cx.listener(
+                                    |editor, _, _, cx| {
+                                        editor.open_selected_file_in_default_app(cx);
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .when(is_project_root, |this| {
+                                let project_root = self.project_root.clone();
+                                this.child(file_menu_item("Open in Claude Code", "").on_click(cx.listener(
+                                    move |editor, _, _, cx| {
+                                        editor.dismiss_context_menu();
+                                        cx.notify();
+                                        let Some(folder) = project_root.to_str() else {
+                                            log::error!(
+                                                "Could not open the project in Claude Code: {project_root:?} is not valid UTF-8"
+                                            );
+                                            return;
+                                        };
+                                        cx.open_url(&format!(
+                                            "claude://code/new?folder={}",
+                                            utf8_percent_encode(folder, NON_ALPHANUMERIC)
+                                        ));
+                                    },
+                                )))
+                            })
+                            .child(file_menu_item("Copy Path", "").on_click(cx.listener(
+                                move |editor, _, _, cx| {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                        absolute_path.to_string_lossy().into_owned(),
+                                    ));
+                                    editor.dismiss_context_menu();
                                     cx.notify();
-                                })),
-                        )
-                    }),
+                                },
+                            )))
+                            .when(can_rename, |this| {
+                                this.child(file_menu_item("Rename", "").on_click(cx.listener(
+                                    |editor, _, window, cx| {
+                                        editor.begin_rename(window, cx);
+                                    },
+                                )))
+                            })
+                            .when(can_trash, |this| {
+                                this.child(
+                                    file_menu_item("Move to Trash", "")
+                                        .text_color(rgb(ERROR))
+                                        .on_click(cx.listener(move |editor, _, _, cx| {
+                                            editor.dismiss_context_menu();
+                                            if is_active_timeline {
+                                                editor.explorer.trash_timeline_dialog_open = true;
+                                            } else {
+                                                editor.emit_event(
+                                                    cx,
+                                                    AppEvent::MoveToTrash {
+                                                        relative_path: trash_relative_path.clone(),
+                                                    },
+                                                );
+                                            }
+                                            cx.notify();
+                                        })),
+                                )
+                            }),
+                    ),
             )
             .into_any_element()
     }
