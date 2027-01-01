@@ -1,0 +1,9 @@
+[package]
+name = "render-icon"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+resvg.workspace = true

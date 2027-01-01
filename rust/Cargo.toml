@@ -11,6 +11,7 @@ members = [
     "apps/cli",
     "apps/editor",
     "apps/player",
+    "scripts/render-icon",
 ]
 exclude = ["vendor"]
 
