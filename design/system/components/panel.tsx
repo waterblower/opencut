@@ -185,19 +185,43 @@ export function TimingCell(props: { name: string; time: string; frames: string; 
 }
 
 /// A 30px number field with an optional axis prefix and unit. Locked fields lose the border and fill.
-export function Field(props: { prefix?: string; value: string; unit?: string; width: number; locked?: boolean }): Markup {
+export function Field(
+  props: { prefix?: string; value: string; unit?: string; width: number; locked?: boolean; focused?: boolean },
+): Markup {
   return (
     <div
       class={`flex h-[30px] items-center rounded-md border px-[9px] leading-none ${
-        props.locked ? "border-transparent bg-[#19191d]" : "border-border bg-surface"
+        props.locked ? "border-transparent bg-[#19191d]" : `${props.focused ? "border-accent" : "border-border"} bg-surface`
       }`}
       style={`width:${props.width}px`}
     >
       {props.prefix === undefined
         ? null
         : <span class="w-[15.7px] shrink-0 text-xs font-semibold text-muted">{props.prefix}</span>}
-      <span class="font-mono text-[13px]">{props.value}</span>
+      <span class="font-mono text-[13px] text-text">{props.value}</span>
+      {props.focused ? <span class="ml-px h-4 w-[1.5px] bg-accent" /> : null}
       {props.unit === undefined ? null : <span class="ml-auto text-xs text-muted">{props.unit}</span>}
+    </div>
+  );
+}
+
+/// The FADE section, shared by the video, audio and text clip panels. Values are seconds.
+export function FadeSection(
+  props: { fadeIn: string; fadeOut: string; locked?: boolean; focused?: "in" | "out"; class?: string },
+): Markup {
+  return (
+    <div class={props.class ?? ""}>
+      <SectionLabel>FADE</SectionLabel>
+      <div class="mt-[10.5px] flex gap-2 text-[11px] leading-none text-muted">
+        <div>
+          <p class="mb-[6px]">Fade in</p>
+          <Field value={props.fadeIn} unit="s" width={119} locked={props.locked} focused={props.focused === "in"} />
+        </div>
+        <div>
+          <p class="mb-[6px]">Fade out</p>
+          <Field value={props.fadeOut} unit="s" width={119} locked={props.locked} focused={props.focused === "out"} />
+        </div>
+      </div>
     </div>
   );
 }
